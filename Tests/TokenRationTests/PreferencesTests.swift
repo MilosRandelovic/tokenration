@@ -5,7 +5,7 @@ import UserNotifications
 import XCTest
 import os
 
-@testable import TokenRationApp
+@testable import TokenRation
 
 // MARK: - Codex-only installs / unavailable pins
 

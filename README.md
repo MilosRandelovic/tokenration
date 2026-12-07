@@ -71,8 +71,8 @@ Launch the built app with `open TokenRation.app`, or copy it to `/Applications` 
 ## Architecture
 
 ```
-Sources/TokenRation/Main.swift       the launcher: starts TokenRationApp
-Sources/TokenRationApp/
+Sources/TokenRationLauncher/        the launcher: starts the TokenRation library
+Sources/TokenRation/
 ├── Application.swift                starts the menu-bar app
 ├── AppDelegate.swift                wires providers + prefs + status bar
 ├── Provider.swift                   the providers: detection, and each kind of metric's icon
@@ -95,6 +95,7 @@ Sources/TokenRationApp/
 
 Sources/UsageState/                  shared state file format (app writes, MCP server reads)
 Sources/TokenRationMCP/              the bundled stdio MCP server
+Sources/TokenRationMCPLauncher/     its launcher: serves it the published reading over stdio
 ```
 
 ## Releasing

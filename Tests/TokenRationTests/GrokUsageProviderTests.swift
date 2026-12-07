@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 
-@testable import TokenRationApp
+@testable import TokenRation
 
 // MARK: - The Grok provider
 

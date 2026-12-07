@@ -5,7 +5,7 @@ import UserNotifications
 import XCTest
 import os
 
-@testable import TokenRationApp
+@testable import TokenRation
 
 /// Stands in for the notification center: answers `status`, which a request for authorization turns into
 /// `statusOnceAsked` when one is given; counts those requests and records the options each asked for; and

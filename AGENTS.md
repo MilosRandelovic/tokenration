@@ -6,9 +6,9 @@ A native macOS **menu-bar app** (SwiftUI + AppKit, Swift 6, macOS 14+) that show
 
 ## Architecture
 
-The package is layered: `UsageState`, the shared state file; `TokenRationApp`, a library holding the whole app; and two thin executables, `TokenRation`, whose `Main.swift` only calls `Application.run()`, and `TokenRationMCP`. Tests import the libraries, never an executable, and `make test` passes `--explicit-target-dependency-import-check error` so an import the test target does not declare fails the build. Everything below is in `Sources/TokenRationApp/` unless its path says otherwise.
+The package is layered as Session Logbook's is: `UsageState`, the shared state file; two libraries, `TokenRation`, holding the whole app, and `TokenRationMCP`, the MCP server; and a thin launcher for each, `TokenRationLauncher` and `TokenRationMCPLauncher`, which build the `TokenRation` and `tokenration-mcp` products the bundle and the cask name. Tests import the libraries, never a launcher, and `make test` passes `--explicit-target-dependency-import-check error` so an import the test target does not declare fails the build. Everything below is in `Sources/TokenRation/` unless its path says otherwise.
 
-- `Application.swift` — `Application.run()`, the library's one public entry; starts the AppKit menu-bar app. `Sources/TokenRation/Main.swift` is the `@main` that calls it.
+- `Application.swift` — `Application.run()`, the library's one public entry; starts the AppKit menu-bar app. `Sources/TokenRationLauncher/Main.swift` is the `@main` that calls it.
 - `AppDelegate.swift` — wires providers + prefs + status bar; sleep/wake handling.
 - `Provider.swift` — the closed provider set: detection, run once per launch through `Provider.detectAll(home:codex:)` (filesystem checks, Codex counting as set up whenever its credentials exist and Grok whenever its sign-in file does; Codex's check, in `CodexUsageProvider.detectSetUp()`, also starts a background search for a binary, which falls back to a bounded login-shell lookup and which the first fetch waits for; never itself prompts for Keychain access), and `MetricKind`, whose glyph is the same for every provider.
 - `ProvidersModel.swift` — one `UsageModel` per provider the panel shows (those set up on this Mac, or Claude alone) + the selected tab.
@@ -28,7 +28,7 @@ The package is layered: `UsageState`, the shared state file; `TokenRationApp`, a
 - `UsagePanelView.swift` — SwiftUI panel (gauges, pin toggles, loading/rate-limited states, About).
 - `Preferences.swift` — `@Observable`; which metrics are pinned (UserDefaults).
 - `Sources/UsageState/` — shared library: the `usage.json` schema plus atomic read/write. Both the app and the MCP server depend on it; keep it free of app types.
-- `Sources/TokenRationMCP/` — the bundled stdio MCP server (one tool: `get_usage`).
+- `Sources/TokenRationMCP/MCPServer.swift` — the bundled stdio MCP server (one tool: `get_usage`), on the reading it is given. `Sources/TokenRationMCPLauncher/Main.swift` gives it the published reading and serves stdin and stdout.
 - `Makefile` — the entry point CI uses (`make lint`, `make coverage`, `make app`, `make release`).
 - `scripts/` — `common.sh` (shared bundle assembly + `SHORT_VERSION`), `build-app.sh` (ad-hoc local build), `release.sh` (distributable build + cask update). Nothing but the Makefile lives at the repo root.
 - `Tests/TokenRationTests/` — XCTest suite, one file per area; how it is built and what it may reach are under Tests.
@@ -76,6 +76,7 @@ The suite (run by CI on every pull request to `main`) keeps one file per area, w
   - `ProvidersModel`: the reading it restores, how it builds each provider and each model's network monitor, the defaults its models persist to, its log and where it publishes
   - `CodexBinary.Resolver`: its roots, its login shell and its log
   - `CodexUsageProvider`: a resolver, `Resolver.shared` unless given another: the one exception to the rule "Tests never reach this Mac's real state"
+  - `MCPServer`: the reading it reports (`readState`) and the version it names
   - `GrokUsageProvider`: the home whose `.grok` holds Grok Build's sign-in and `grok`, the other directories it looks for `grok` in (Homebrew's in the app), its `URLSession` and its log
 
   `makeDefaults()` keeps each test's defaults suite in a directory of the run's own, which `DefaultsSuitesCleanup`, the XCTest observer installed when that directory is first made, removes when the run ends. What a test must not reach and the code it keeps away from are set out in the rule "Tests never reach this Mac's real state". `CodexUsageProvider.readRateLimits` is internal so the timeout path is testable, and its `beforeLaunch` hook, nil in production, lets a test cancel between the exchange's setup and the launch.
