@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.2.1]
+
+- The `get_usage` tool tells agents it reports Grok usage as well as Claude and Codex.
+
 ## [1.2.0]
 
 - Shows Grok usage: your weekly or monthly allowance with its reset, and any on-demand spend or prepaid credit, in a Grok tab of its own once you have signed in to Grok Build.
