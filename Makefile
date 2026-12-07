@@ -1,6 +1,6 @@
 # TokenRation Makefile
 
-.PHONY: all build test format lint icon app release clean help
+.PHONY: all build test coverage format lint icon app release clean help
 
 # The sources both format and lint operate on, named once so the two cannot drift apart.
 FORMAT_PATHS = Package.swift Sources Tests
@@ -12,9 +12,14 @@ all: build
 build:
 	swift build
 
-# Run the test suite
+# Run the test suite. Each test class runs in a worker process of its own, and an import the test target
+# does not declare fails the build.
 test:
 	swift test --parallel --explicit-target-dependency-import-check error
+
+# Run the test suite with coverage and report it per library and file
+coverage:
+	./scripts/coverage.sh
 
 # Format the sources in place
 format:
@@ -47,6 +52,7 @@ help:
 	@echo "Available targets:"
 	@echo "  build    - Build the application"
 	@echo "  test     - Run the test suite"
+	@echo "  coverage - Run the test suite and report coverage"
 	@echo "  format   - Format the sources in place"
 	@echo "  lint     - Check formatting and lint rules (what CI runs)"
 	@echo "  icon     - Regenerate the app icon"
