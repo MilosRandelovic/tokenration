@@ -435,7 +435,8 @@ final class CodexBinaryTests: XCTestCase {
   /// A shell whose profile ignores SIGTERM is killed: the deadline has to hold even then.
   func testShellThatIgnoresTerminationIsKilled() throws {
     let lookupOutput = try makeRoot()
-    let fixture = try HangingFixture(ignoringTermination: true)
+    let ready = try makeRoot().appendingPathComponent("shell-ready")
+    let fixture = try HangingFixture(ignoringTermination: true, prelude: "touch '\(ready.path)'\n")
     addTeardownBlock {
       fixture.killSurvivors()
       fixture.cleanUp()
@@ -443,13 +444,14 @@ final class CodexBinaryTests: XCTestCase {
     let logged = Box<[String]>([])
     let found = Box<String?>("not returned")
     XCTAssertTrue(
-      returns(within: 3.5) {
+      returns(within: 5) {
         found.value = CodexBinary.loginShellLookup(
-          shell: fixture.url, deadline: 0.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
+          shell: fixture.url, deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       }, "the deadline plus a termination grace per signal, with slack")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the shell must have been running with its trap set")
     XCTAssertNil(found.value)
     XCTAssertEqual(fixture.liveProcessCount(), 0, "a shell that ignores SIGTERM must still be killed and reaped")
-    XCTAssertEqual(logged.value, ["[codex] login shell \(fixture.url.path) gave no answer within 0.5s; killed"])
+    XCTAssertEqual(logged.value, ["[codex] login shell \(fixture.url.path) gave no answer within 1.5s; killed"])
   }
 
   /// A profile that ignores SIGTERM passes the ignore to the command it is stuck in, so both outlive the
