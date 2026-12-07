@@ -24,15 +24,17 @@ final class ValidationWiringTests: XCTestCase {
   private static let mcpRegex =
     #"(^|/)(Tests|\.build)/|/Sources/(UsageState|TokenRation|TokenRationLive|TokenRationLauncher|TokenRationMCPLauncher)/"#
 
-  /// A stub `swift` that records its argv, answers the coverage path query with a path under `.build/debug` and passes the
-  /// test run.
-  private static let passingSwiftStub = #"""
+  /// A stub `swift` that records its argv, answers the coverage path query with a path under `.build/debug` and a marker on
+  /// stderr, and ends the test run with `SWIFT_TEST_STATUS`, 0 when unset.
+  private static let swiftStub = #"""
     #!/bin/sh
     printf '%s\0' "$#" "$@" >> "$SWIFT_ARGUMENTS"
     if [ "$#" -eq 2 ] && [ "$1" = test ] && [ "$2" = --show-codecov-path ]; then
+      echo coverage-preparation-ran >&2
       echo .build/debug/codecov/fixture.json
     elif [ "$#" -eq 5 ] && [ "$1" = test ] && [ "$2" = --parallel ] && [ "$3" = --enable-code-coverage ] && [ "$4" = --explicit-target-dependency-import-check ] && [ "$5" = error ]; then
       echo swift-ran
+      exit "${SWIFT_TEST_STATUS:-0}"
     else
       echo unexpected-swift-argv >&2
       exit 64
@@ -40,7 +42,7 @@ final class ValidationWiringTests: XCTestCase {
 
     """#
 
-  private func makeFixture(swiftStub: String) throws -> Fixture {
+  private func makeFixture() throws -> Fixture {
     let directory = try makeScriptDirectory("coverage-wiring")
     let scripts = directory.appendingPathComponent("scripts")
     let stubs = directory.appendingPathComponent("bin")
@@ -48,27 +50,13 @@ final class ValidationWiringTests: XCTestCase {
     let coverage = scripts.appendingPathComponent("coverage.sh")
     try FileManager.default.copyItem(at: ScriptFixture.script("coverage.sh"), to: coverage)
     let swift = stubs.appendingPathComponent("swift")
-    try ScriptFixture.writeExecutable(swiftStub, to: swift)
+    try ScriptFixture.writeExecutable(Self.swiftStub, to: swift)
     return Fixture(
       coverage: coverage, stubs: stubs, swift: swift, arguments: directory.appendingPathComponent("swift-arguments"), directory: directory)
   }
 
   func testCoverageRunsSwiftTestsWithExactArgumentsBeforeReadingCoverage() throws {
-    let fixture = try makeFixture(
-      swiftStub: """
-        #!/bin/sh
-        printf '%s\\0' "$#" "$@" >> "$SWIFT_ARGUMENTS"
-        if [ "$#" -eq 2 ] && [ "$1" = test ] && [ "$2" = --show-codecov-path ]; then
-          echo coverage-preparation-ran >&2
-          echo fixture.json
-        elif [ "$#" -eq 5 ] && [ "$1" = test ] && [ "$2" = --parallel ] && [ "$3" = --enable-code-coverage ] && [ "$4" = --explicit-target-dependency-import-check ] && [ "$5" = error ]; then
-          echo swift-ran
-        else
-          echo unexpected-swift-argv >&2
-          exit 64
-        fi
-
-        """)
+    let fixture = try makeFixture()
     let environment = ["SWIFT_ARGUMENTS": fixture.arguments.path]
 
     // The stub answers the coverage path query and records it, so the assertions below rest on a stub that works.
@@ -93,14 +81,14 @@ final class ValidationWiringTests: XCTestCase {
   }
 
   func testCoverageStopsWhenTheTestRunFails() throws {
-    let fixture = try makeFixture(swiftStub: "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SWIFT_ARGUMENTS\"\nexit 7\n")
+    let fixture = try makeFixture()
     let result = try ScriptFixture.bash(
       [fixture.coverage.path], outputIn: fixture.directory, stubs: fixture.stubs,
-      extraEnvironment: ["SWIFT_ARGUMENTS": fixture.arguments.path])
+      extraEnvironment: ["SWIFT_ARGUMENTS": fixture.arguments.path, "SWIFT_TEST_STATUS": "7"])
     XCTAssertEqual(result.status, 7)
     XCTAssertEqual(
-      try String(contentsOf: fixture.arguments, encoding: .utf8),
-      "test --parallel --enable-code-coverage --explicit-target-dependency-import-check error\n")
+      try Data(contentsOf: fixture.arguments),
+      Data("5\0test\0--parallel\0--enable-code-coverage\0--explicit-target-dependency-import-check\0error\0".utf8))
   }
 
   /// Runs coverage.sh past its input check with the given test bundles, each at its modification date, a stub `xcrun` that
@@ -110,7 +98,7 @@ final class ValidationWiringTests: XCTestCase {
   private func runGates(bundles: [String: Date], failingLabel: String = "") throws -> (
     result: ScriptResult, exports: [String], checks: [String], temporary: URL
   ) {
-    let fixture = try makeFixture(swiftStub: Self.passingSwiftStub)
+    let fixture = try makeFixture()
     let root = fixture.directory
     try FileManager.default.createDirectory(
       at: root.appendingPathComponent(Self.buildDirectory + "/codecov"), withIntermediateDirectories: true)
@@ -164,14 +152,16 @@ final class ValidationWiringTests: XCTestCase {
   }
 
   /// Runs coverage.sh through both gates with the given test bundles, asserts the exact argv of both gate calls and returns what
-  /// both `llvm-cov export` calls received.
+  /// both `llvm-cov export` calls received. The script's own temporary directory must be gone once it exits.
   private func runCoverageThroughGates(bundles: [String: Date]) throws -> [String] {
     let (result, exports, checks, temporary) = try runGates(bundles: bundles)
     XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), [], "coverage.sh left its temporary directory")
     guard exports.count == 14, checks.count == 15 else {
       XCTFail("Unexpected export or gate calls: \(exports) \(checks)")
       return exports
     }
+    let librariesBinary = exports[3]
     let librariesReport = checks[2]
     let mcpReport = checks[9]
     for (report, name) in [(librariesReport, "logic.json"), (mcpReport, "mcp.json")] {
@@ -181,8 +171,8 @@ final class ValidationWiringTests: XCTestCase {
     XCTAssertEqual(
       checks,
       [
-        "5", "Libraries", librariesReport, "90", "90", "90", #"{"binary": "\#(exports[3])"}"#, "5", "MCP server", mcpReport, "90", "90",
-        "90", #"{"binary": "\#(Self.mcpBinary)"}"#, "",
+        "5", "Libraries", librariesReport, "90", "90", "90", #"{"binary": "\#(librariesBinary)"}"#, "5", "MCP server", mcpReport, "90",
+        "90", "90", #"{"binary": "\#(Self.mcpBinary)"}"#, "",
       ])
     return exports
   }
@@ -222,7 +212,16 @@ final class ValidationWiringTests: XCTestCase {
     XCTAssertFalse(checks.contains("MCP server"), "\(checks)")
   }
 
-  func testMakeTestLintAndFormatRecipesAndFormatPathsAreExact() throws {
+  func testCoverageFailsWhenTheSecondGateFailsAfterBothRan() throws {
+    let (result, _, checks, _) = try runGates(
+      bundles: [Self.targetTestBinary: Date(timeIntervalSince1970: 1_000_000)], failingLabel: "MCP server")
+    XCTAssertNotEqual(result.status, 0)
+    XCTAssertEqual(checks.count, 15, "\(checks)")
+    XCTAssertEqual(checks.dropFirst().first, "Libraries")
+    XCTAssertEqual(checks.dropFirst(8).first, "MCP server")
+  }
+
+  func testMakeTestLintFormatAndCoverageRecipesAndFormatPathsAreExact() throws {
     let makefile = try String(contentsOf: ScriptFixture.repository.appendingPathComponent("Makefile"), encoding: .utf8)
     let lines = makefile.components(separatedBy: "\n")
     func recipe(_ target: String) throws -> [String] {
@@ -232,6 +231,7 @@ final class ValidationWiringTests: XCTestCase {
     XCTAssertEqual(try recipe("test"), ["\tswift test --parallel --explicit-target-dependency-import-check error"])
     XCTAssertEqual(try recipe("lint"), ["\tswift format lint --strict --recursive $(FORMAT_PATHS)"])
     XCTAssertEqual(try recipe("format"), ["\tswift format --in-place --recursive $(FORMAT_PATHS)"])
+    XCTAssertEqual(try recipe("coverage"), ["\t./scripts/coverage.sh"])
     XCTAssertEqual(lines.filter { $0.hasPrefix("FORMAT_PATHS") }, ["FORMAT_PATHS = Package.swift Sources Tests"])
   }
 }
