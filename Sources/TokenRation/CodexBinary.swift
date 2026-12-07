@@ -259,8 +259,9 @@ package enum CodexBinary {
   /// before the command, the answer is the last prefixed line, even if one of them prints a prefixed line
   /// too. Every way the lookup comes back empty is logged.
   ///
-  /// `outputDirectory` holds that file: the temporary directory, which the resolver passes, in the app, and a
-  /// directory of the test's own in every test, since parallel test runs share the temporary directory.
+  /// `outputDirectory` holds that file: the temporary directory, which the resolver passes, in the app and in tests
+  /// that go through a resolver, where the file is uniquely named and the lookup removes it; a directory of the
+  /// test's own in tests that call the lookup directly, since parallel test runs share the temporary directory.
   static func loginShellLookup(shell: URL, deadline: TimeInterval, outputDirectory: URL, log: (_ message: String) -> Void) -> String? {
     let process = Process()
     process.executableURL = shell
