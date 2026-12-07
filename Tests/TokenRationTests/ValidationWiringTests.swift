@@ -204,18 +204,20 @@ final class ValidationWiringTests: XCTestCase {
   }
 
   func testCoverageFailsAndStopsWhenTheFirstGateFails() throws {
-    let (result, _, checks, _) = try runGates(
+    let (result, _, checks, temporary) = try runGates(
       bundles: [Self.targetTestBinary: Date(timeIntervalSince1970: 1_000_000)], failingLabel: "Libraries")
     XCTAssertNotEqual(result.status, 0)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), [], "coverage.sh left its temporary directory")
     XCTAssertEqual(checks.count, 8, "\(checks)")
     XCTAssertEqual(checks.dropFirst().first, "Libraries")
     XCTAssertFalse(checks.contains("MCP server"), "\(checks)")
   }
 
   func testCoverageFailsWhenTheSecondGateFailsAfterBothRan() throws {
-    let (result, _, checks, _) = try runGates(
+    let (result, _, checks, temporary) = try runGates(
       bundles: [Self.targetTestBinary: Date(timeIntervalSince1970: 1_000_000)], failingLabel: "MCP server")
     XCTAssertNotEqual(result.status, 0)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), [], "coverage.sh left its temporary directory")
     XCTAssertEqual(checks.count, 15, "\(checks)")
     XCTAssertEqual(checks.dropFirst().first, "Libraries")
     XCTAssertEqual(checks.dropFirst(8).first, "MCP server")
