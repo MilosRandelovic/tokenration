@@ -13,7 +13,7 @@ struct CodexUsageProvider: UsageProviding {
   /// Hard ceiling for the whole exchange — spawn, initialize, query, parse.
   var timeout: TimeInterval = 20
   /// How the executable is found: through `forFetch()` for a fetch, and the search `startDetection()` starts
-  /// for launch detection: the one `TokenRationLive` builds in the app, so detection and every fetch share it, and
+  /// for launch detection: the one `AppDependencies` builds, so detection and every fetch share it, and
   /// a fixture of a test's own in tests.
   var binaryResolver: CodexBinary.Resolver
 
