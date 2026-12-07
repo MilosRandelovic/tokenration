@@ -29,7 +29,7 @@ The package is layered: `UsageState`, the shared state file; `TokenRationApp`, a
 - `Preferences.swift` — `@Observable`; which metrics are pinned (UserDefaults).
 - `Sources/UsageState/` — shared library: the `usage.json` schema plus atomic read/write. Both the app and the MCP server depend on it; keep it free of app types.
 - `Sources/TokenRationMCP/` — the bundled stdio MCP server (one tool: `get_usage`).
-- `Makefile` — the entry point CI uses (`make lint`, `make test`, `make app`, `make release`).
+- `Makefile` — the entry point CI uses (`make lint`, `make coverage`, `make app`, `make release`).
 - `scripts/` — `common.sh` (shared bundle assembly + `SHORT_VERSION`), `build-app.sh` (ad-hoc local build), `release.sh` (distributable build + cask update). Nothing but the Makefile lives at the repo root.
 - `Tests/TokenRationTests/` — XCTest suite, one file per area; how it is built and what it may reach are under Tests.
 
@@ -99,7 +99,7 @@ The suite (run by CI on every pull request to `main`) keeps one file per area, w
 
 Homebrew cask in the [homebrew-tokenration](https://github.com/MilosRandelovic/homebrew-tokenration) tap. `release.sh` builds the notarized zip and rewrites the cask's `version` + `sha256`.
 
-CI (`.github/workflows/`): `ci.yml` runs on pull requests to `main` — formatting (`make lint`), tests, and bundle assembly. `release.yml` runs on every push to `main`, takes the version from `SHORT_VERSION` in `scripts/common.sh`, and **fails if that version is already tagged**, so releasing is bumping that constant with its `CHANGELOG.md` section, as README's Releasing says, and a green run always means something shipped. It builds → tags → creates the GitHub release with `TokenRation.zip` → opens a PR against the tap updating the cask (`peter-evans/create-pull-request`). The tap's `cask-ci.yml` styles and installs the cask on that PR, so `main` only ever sees a verified cask.
+CI (`.github/workflows/`): `ci.yml` runs on pull requests to `main` with read-only repository access, in two jobs: `format`, `make lint` on Ubuntu, and `build-test` on macOS, the suite once through `make coverage`, which also reports coverage, then bundle assembly. Coverage is reported, not yet enforced: its floors per library are set once the numbers have been seen. swift-format on Ubuntu can lint differently from the toolchain a developer runs, so a lint result that differs between `make lint` locally and the `format` job is that difference, not a flake. `release.yml` runs on every push to `main`, takes the version from `SHORT_VERSION` in `scripts/common.sh`, and **fails if that version is already tagged**, so releasing is bumping that constant with its `CHANGELOG.md` section, as README's Releasing says, and a green run always means something shipped. It builds → tags → creates the GitHub release with `TokenRation.zip` → opens a PR against the tap updating the cask (`peter-evans/create-pull-request`). The tap's `cask-ci.yml` styles and installs the cask on that PR, so `main` only ever sees a verified cask.
 
 Signing and notarization are skipped when the Apple secrets are absent, so a release still publishes ad-hoc. That condition reads a job-level `env` boolean because `secrets` is not an available context in a step's `if:` — testing it there stops GitHub creating the run at all. `HOMEBREW_TOKENRATION_PAT` is required: it checks out the tap and opens the cask PR.
 
@@ -111,6 +111,7 @@ Merging the cask PR touches only the tap, so it cannot re-trigger this workflow 
 make build
 make lint                       # what CI checks first: swift format lint --strict
 make test                       # pinning, reconciliation, backoff, timeouts, freshness, finding codex
+make coverage                   # the suite with coverage, reported per library and file (what CI runs)
 make format                     # CI fails on unformatted sources
 make app                        # TokenRation.app (ad-hoc, local)
 open TokenRation.app            # launch it detached, not by running the executable inside it

@@ -4,9 +4,12 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
-  build-lint-test:
-    runs-on: macos-latest
+  format:
+    runs-on: ubuntu-latest
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
@@ -14,11 +17,17 @@ jobs:
     - name: Check formatting
       run: make lint
 
-    # swift test has no per-test time limit, so this is the floor for a test a regression leaves waiting:
-    # without it the job would run to GitHub's six-hour default.
-    - name: Build and run tests
+  build-test:
+    runs-on: macos-latest
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v7
+
+    # The suite runs once, with coverage. swift test has no per-test time limit, so this is the floor for a test
+    # a regression leaves waiting: without it the job would run to GitHub's six-hour default.
+    - name: Build, run tests and report coverage
       timeout-minutes: 15
-      run: make test
+      run: make coverage
 
     - name: Assemble app bundle
       run: make app
