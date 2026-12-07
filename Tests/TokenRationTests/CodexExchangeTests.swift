@@ -5,7 +5,7 @@ import UserNotifications
 import XCTest
 import os
 
-@testable import TokenRation
+@testable import TokenRationApp
 
 // MARK: - The Codex exchange: timeout, cancellation and its readers
 

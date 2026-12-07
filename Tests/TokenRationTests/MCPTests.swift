@@ -5,7 +5,7 @@ import UserNotifications
 import XCTest
 import os
 
-@testable import TokenRation
+@testable import TokenRationApp
 
 // MARK: - MCP freshness reflects the provider reading, not the file
 

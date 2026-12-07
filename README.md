@@ -70,8 +70,10 @@ Launch the built app with `open TokenRation.app`, or copy it to `/Applications` 
 ## Architecture
 
 ```
-Sources/TokenRation/
-├── Main.swift · AppDelegate.swift   entry point; wires providers + prefs + status bar
+Sources/TokenRation/Main.swift       the launcher: starts TokenRationApp
+Sources/TokenRationApp/
+├── Application.swift                starts the menu-bar app
+├── AppDelegate.swift                wires providers + prefs + status bar
 ├── Provider.swift                   the providers: detection, and each kind of metric's icon
 ├── ProvidersModel.swift             one UsageModel per provider shown; tab selection
 ├── UsageModel.swift                 polling loop + state (per-provider, persisted backoff)

@@ -5,7 +5,7 @@ import UserNotifications
 import XCTest
 import os
 
-@testable import TokenRation
+@testable import TokenRationApp
 
 /// A provider stub that returns whatever the test asks for. Its `provider` namespaces the persisted keys
 /// and log lines and picks which restored reading applies. `UsageModel`'s error

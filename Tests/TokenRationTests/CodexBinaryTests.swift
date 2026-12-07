@@ -5,7 +5,7 @@ import UserNotifications
 import XCTest
 import os
 
-@testable import TokenRation
+@testable import TokenRationApp
 
 // MARK: - Finding the codex binary
 
@@ -393,17 +393,17 @@ final class CodexBinaryTests: XCTestCase {
       ("a greeting that is not UTF-8", "#!/bin/sh\nprintf 'Gr\\374\\337e\\n'\necho '__codex=\(answer)'\n"),
       ("more output than a pipe holds", "#!/bin/sh\nprintf '%262144s\\n' ''\necho '__codex=\(answer)'\n"),
     ]
-    let outputFiles = {
-      ((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? []).filter {
-        $0.hasPrefix("tokenration-login-shell-")
-      }.count
-    }
-    let before = outputFiles()
+    // The lookups write to a directory of this test's own: parallel runs share the temporary directory.
+    let outputDirectory = root.appendingPathComponent("output")
+    try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
     for testCase in cases {
       let shell = try makeExecutable("chatty-shell-\(UUID().uuidString)", under: root, script: testCase.script)
-      XCTAssertEqual(CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 5, log: { _ in }), answer, testCase.name)
+      XCTAssertEqual(
+        CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: outputDirectory, log: { _ in }),
+        answer, testCase.name)
     }
-    XCTAssertEqual(outputFiles(), before, "each lookup removes the file its shell wrote to")
+    XCTAssertEqual(
+      try FileManager.default.contentsOfDirectory(atPath: outputDirectory.path), [], "each lookup removes the file its shell wrote to")
   }
 
   /// A profile that never finishes is given up on and the shell terminated: the first Codex fetch waits for

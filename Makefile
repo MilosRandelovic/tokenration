@@ -14,7 +14,7 @@ build:
 
 # Run the test suite
 test:
-	swift test
+	swift test --parallel --explicit-target-dependency-import-check error
 
 # Format the sources in place
 format:

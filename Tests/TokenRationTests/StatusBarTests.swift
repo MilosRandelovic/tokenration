@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-@testable import TokenRation
+@testable import TokenRationApp
 
 // MARK: - Status item placement
 

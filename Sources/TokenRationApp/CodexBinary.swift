@@ -260,11 +260,16 @@ enum CodexBinary {
   /// The prefix tells the answer apart from whatever those files print, and since every one of them runs
   /// before the command, the answer is the last prefixed line, even if one of them prints a prefixed line
   /// too. Every way the lookup comes back empty is logged.
-  static func loginShellLookup(shell: URL, deadline: TimeInterval, log: (_ message: String) -> Void) -> String? {
+  ///
+  /// `outputDirectory` holds that file: the temporary directory in the app, and a test's own directory where
+  /// a test counts what is left there, since parallel test runs share the temporary directory.
+  static func loginShellLookup(
+    shell: URL, deadline: TimeInterval, outputDirectory: URL = FileManager.default.temporaryDirectory, log: (_ message: String) -> Void
+  ) -> String? {
     let process = Process()
     process.executableURL = shell
     process.arguments = ["-lc", loginShellCommand]
-    let outputFile = FileManager.default.temporaryDirectory.appendingPathComponent("tokenration-login-shell-\(UUID().uuidString)")
+    let outputFile = outputDirectory.appendingPathComponent("tokenration-login-shell-\(UUID().uuidString)")
     guard FileManager.default.createFile(atPath: outputFile.path, contents: nil, attributes: [.posixPermissions: 0o600]),
       let output = try? FileHandle(forWritingTo: outputFile)
     else {
