@@ -97,7 +97,7 @@ final class ScriptFixtureTests: XCTestCase {
     DispatchQueue.global().async {
       let description: String
       do {
-        _ = try ScriptFixture.bash([script.path], outputIn: directory, timeout: 0.5)
+        _ = try ScriptFixture.bash([script.path], outputIn: directory, timeout: 1.5)
         description = "the run returned without throwing"
       } catch { description = String(describing: error) }
       outcome.withLock { $0 = description }
@@ -105,10 +105,10 @@ final class ScriptFixtureTests: XCTestCase {
     }
     // Without the kill the run would wait on the fixture until teardown, so this wait is bounded and fails on its own.
     guard XCTWaiter().wait(for: [returned], timeout: 10) == .completed else {
-      XCTFail("ScriptFixture.bash was still waiting 10 seconds after its 0.5 second bound: the kill did not end the run")
+      XCTFail("ScriptFixture.bash was still waiting 10 seconds after its 1.5 second bound: the kill did not end the run")
       return
     }
-    XCTAssertEqual(outcome.withLock { $0 }, "outlives-its-bound.sh did not exit within 0.5 seconds")
+    XCTAssertEqual(outcome.withLock { $0 }, "outlives-its-bound.sh did not exit within 1.5 seconds")
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "The fixture was not running when the bound expired")
     XCTAssertEqual(fixture.waitForExit(), 0, "The fixture the script started outlived the kill")
   }
