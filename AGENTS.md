@@ -112,15 +112,12 @@ Merging the cask PR touches only the tap, so it cannot re-trigger this workflow 
 ## Build / test
 
 ```sh
-make build
 make lint                       # what CI's format job runs: swift format lint --strict
-make test                       # pinning, reconciliation, backoff, timeouts, freshness, finding codex
 make coverage                   # the suite with coverage, failing below its floors (what CI runs)
-make format                     # CI fails on unformatted sources
 make app                        # TokenRation.app (ad-hoc, local)
-open TokenRation.app            # launch it detached, not by running the executable inside it
-make release                    # notarized (Developer ID) + updates the Homebrew cask
 ```
+
+CI runs all three: `make lint` in its `format` job, `make coverage` and then `make app` in its `build-test` job, so none is left to local runs. `make build` builds alone, `make test` runs the suite alone (pinning, reconciliation, backoff, timeouts, freshness, finding codex) without measuring it, and `make format` rewrites the sources `make lint` would refuse. Two commands are run only when Miloš asks for them in the session: `open TokenRation.app`, which launches the built app, and `make release`, which builds the notarized (Developer ID) release and updates the Homebrew cask.
 
 Formatting is enforced by `swift format` against `.swift-format` (2-space indent, stated explicitly there rather than left to the tool default). Wire types map snake_case JSON via `CodingKeys` rather than snake_case property names, so the `AlwaysUseLowerCamelCase` rule stays on.
 
