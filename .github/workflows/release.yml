@@ -7,8 +7,6 @@ on:
 jobs:
   release:
     runs-on: macos-latest
-    env:
-      HAS_SIGNING_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
     permissions:
       contents: write
       pull-requests: write
@@ -67,8 +65,23 @@ jobs:
         fi
         echo "notes_file=$NOTES_FILE" >> $GITHUB_OUTPUT
 
+    # A release is always signed and notarized, so missing Apple secrets stop it here, before anything is built
+    # or tagged.
+    - name: Require signing and notarization secrets
+      env:
+        MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+        APPLE_ID: ${{ secrets.APPLE_ID }}
+        APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+      run: |
+        for name in MACOS_CERT_P12 APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
+          if [ -z "${!name}" ]; then
+            echo "::error::The $name secret is not set. A release is always signed and notarized."
+            exit 1
+          fi
+        done
+
     - name: Import Developer ID certificate
-      if: env.HAS_SIGNING_CERT == 'true'
       uses: apple-actions/import-codesign-certs@v7
       with:
         p12-file-base64: ${{ secrets.MACOS_CERT_P12 }}
@@ -81,7 +94,6 @@ jobs:
         NOTARY_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         NOTARY_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         TAP_CASK: homebrew-tokenration/Casks/tokenration.rb
-        ALLOW_UNSIGNED: ${{ secrets.MACOS_CERT_P12 == '' && '1' || '0' }}
 
     - name: Create and push tag
       run: |
