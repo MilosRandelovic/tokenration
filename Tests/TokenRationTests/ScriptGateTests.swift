@@ -84,9 +84,10 @@ final class CoverageGateTests: XCTestCase {
 
 /// `ScriptFixture`'s bound, which every script test's wait rests on.
 final class ScriptFixtureTests: XCTestCase {
-  func testARunThatOutlivesItsBoundFailsWithTheScriptsName() throws {
+  func testARunThatOutlivesItsBoundFailsWithTheScriptsNameAndIsKilledWithWhatItStarted() throws {
     let directory = try makeScriptDirectory("script-fixture")
-    let fixture = try HangingFixture(directory: directory)
+    let ready = directory.appendingPathComponent("fixture-ready")
+    let fixture = try HangingFixture(directory: directory, prelude: "touch '\(ready.path)'\n")
     addTeardownBlock { fixture.killSurvivors() }
     let script = directory.appendingPathComponent("outlives-its-bound.sh")
     // The fixture never ends by itself, and the script waits on it, started in the background of the script's own process group.
@@ -108,6 +109,7 @@ final class ScriptFixtureTests: XCTestCase {
       return
     }
     XCTAssertEqual(outcome.withLock { $0 }, "outlives-its-bound.sh did not exit within 0.5 seconds")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "The fixture was not running when the bound expired")
     XCTAssertEqual(fixture.waitForExit(), 0, "The fixture the script started outlived the kill")
   }
 }
