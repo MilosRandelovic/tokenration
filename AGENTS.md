@@ -117,7 +117,7 @@ make coverage                   # what CI's build-test job runs: the suite with 
 make app                        # what CI's build-test job runs next: TokenRation.app, ad-hoc signed, for local use
 ```
 
-CI runs every command in the block: `make lint` in its `format` job, `make coverage` and then `make app` in its `build-test` job, so none is left to local runs. `make build` builds alone, `make test` runs the whole suite without measuring it, and `make format` fixes what it can of what `make lint` refuses, the documentation-comment findings being edited by hand. A session runs `open TokenRation.app`, which launches the built app, and `make release`, which builds the notarized (Developer ID) release and updates the Homebrew cask, only when Miloš asks for them in that session.
+CI runs every command in the block: `make lint` in its `format` job, `make coverage` and then `make app` in its `build-test` job, so none is left to local runs. `make build` builds alone, `make test` runs the whole suite without measuring it, and `make format` fixes what it can of what `make lint` refuses, the documentation-comment and naming findings being edited by hand. A session runs `open TokenRation.app`, which launches the built app, and `make release`, which builds the notarized (Developer ID) release and updates the Homebrew cask, only when Miloš asks for them in that session.
 
 Formatting is enforced by `swift format` against `.swift-format` (2-space indent, stated explicitly there rather than left to the tool default). Wire types map snake_case JSON via `CodingKeys` rather than snake_case property names, so the `AlwaysUseLowerCamelCase` rule stays on.
 
