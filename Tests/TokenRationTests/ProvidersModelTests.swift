@@ -163,22 +163,45 @@ import os
     XCTAssertEqual(model.model(for: .claude)?.isOffline, false)
   }
 
-  /// The app's Claude provider asks the network through the uncached session and reads the login Keychain.
-  func testProvidersModelBuildsClaudeOnTheNetworkAndTheKeychain() throws {
-    let claude = try XCTUnwrap(ProvidersModel.makeProvider(.claude) as? ClaudeUsageProvider)
-    XCTAssertTrue(claude.session === URLSession.uncached)
-    XCTAssertNil(claude.session.configuration.urlCache, "the app's session keeps no HTTP cache")
-    let credentials = try XCTUnwrap(claude.credentials as? KeychainCredentials)
-    XCTAssertEqual(credentials.service, "Claude Code-credentials")
-    XCTAssertEqual(credentials.tool, KeychainToken.securityTool)
+  /// Dependencies on fixtures of the test's own: a home, a stub session, a resolver on fixture roots and a tool.
+  private func dependencies() -> AppDependencies {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("tokenration-dependencies-\(UUID().uuidString)")
+    return AppDependencies(
+      home: home, defaults: makeDefaults(), session: StubURLProtocol.session(answering: StubURLProtocol.respond(500)), log: { _ in },
+      published: nil, publish: { _ in }, makeNetworkMonitor: { StubNetwork() }, notifier: SilentNotifier(), version: "1.0.0",
+      codexResolver: CodexBinary.Resolver(
+        roots: CodexBinary.Roots(
+          applications: home.appendingPathComponent("Applications"), home: home, binDirectories: [home.appendingPathComponent("bin")]),
+        loginShell: home.appendingPathComponent("no-shell"), log: { _ in }), keychainTool: home.appendingPathComponent("security"))
   }
 
-  /// The app's Grok provider asks the network through the uncached session, reads Grok Build's sign-in from the
-  /// user's home, and looks for `grok` in Homebrew's directories too.
-  func testProvidersModelBuildsGrokOnTheNetworkAndTheUsersHome() throws {
-    let grok = try XCTUnwrap(ProvidersModel.makeProvider(.grok) as? GrokUsageProvider)
-    XCTAssertTrue(grok.session === URLSession.uncached)
-    XCTAssertEqual(grok.home, FileManager.default.homeDirectoryForCurrentUser)
-    XCTAssertEqual(grok.binDirectories, CodexBinary.Roots.thisMac.binDirectories)
+  /// The app's Claude provider asks the network through the app's session and reads the Keychain through its tool.
+  func testProvidersModelBuildsClaudeOnTheSessionAndTheKeychainTool() throws {
+    let dependencies = dependencies()
+    let claude = try XCTUnwrap(ProvidersModel.makeProvider(.claude, dependencies: dependencies) as? ClaudeUsageProvider)
+    XCTAssertTrue(claude.session === dependencies.session)
+    let credentials = try XCTUnwrap(claude.credentials as? KeychainCredentials)
+    XCTAssertEqual(credentials.service, "Claude Code-credentials")
+    XCTAssertEqual(credentials.tool, dependencies.keychainTool)
   }
+
+  /// The fetches the app builds use the resolver detection used, so a path only the login shell found reaches them.
+  func testProvidersModelBuildsCodexOnTheSharedResolver() throws {
+    let dependencies = dependencies()
+    let codex = try XCTUnwrap(ProvidersModel.makeProvider(.codex, dependencies: dependencies) as? CodexUsageProvider)
+    XCTAssertTrue(codex.binaryResolver === dependencies.codexResolver)
+  }
+
+  /// The app's Grok provider asks the network through the app's session, reads Grok Build's sign-in from the home,
+  /// and looks for `grok` in the directories codex is looked for in, where Homebrew links both.
+  func testProvidersModelBuildsGrokOnTheSessionAndTheHome() throws {
+    let dependencies = dependencies()
+    let grok = try XCTUnwrap(ProvidersModel.makeProvider(.grok, dependencies: dependencies) as? GrokUsageProvider)
+    XCTAssertTrue(grok.session === dependencies.session)
+    XCTAssertEqual(grok.home, dependencies.home)
+    XCTAssertEqual(grok.binDirectories, dependencies.codexResolver.roots.binDirectories)
+  }
+
+  /// The session the app asks the network through keeps no HTTP cache.
+  func testTheAppsSessionKeepsNoHTTPCache() { XCTAssertNil(URLSession.makeUncached().configuration.urlCache) }
 }

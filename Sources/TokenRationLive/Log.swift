@@ -6,13 +6,13 @@ import Foundation
 /// unexpected rate limiting can be diagnosed after the fact instead of guessed at. Writes are
 /// serialised on a background queue; the file is rotated once past `maxBytes` (one previous
 /// generation is kept as `.1`).
-enum Log {
+package enum Log {
   static let fileURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/TokenRation.log")
 
   private static let maxBytes = 512 * 1024
   private static let queue = DispatchQueue(label: "com.milosrandelovic.tokenration.log")
 
-  static func write(_ message: String) {
+  package static func write(_ message: String) {
     let url = fileURL
     queue.async {
       let stamp = ISO8601DateFormatter().string(from: Date())

@@ -5,7 +5,7 @@ import os
 /// than being installed on `PATH`, so a search checks the known locations first. Launch detection alone
 /// then asks the user's login shell, which finds codex on a `PATH` the shell's profile sets; a fetch
 /// never asks it.
-enum CodexBinary {
+package enum CodexBinary {
   /// How long launch detection's search waits for the login shell before terminating it. The search runs in
   /// the background and the first fetch waits for it, so a profile that blocks delays that first reading by at
   /// most this plus two `loginShellTerminationGrace`s, whichever signal ends what the shell started, rather
@@ -22,7 +22,7 @@ enum CodexBinary {
 
   /// The user's own login shell: `SHELL` from the environment TokenRation starts with, which macOS sets
   /// from the account, or zsh, macOS's default, when that is missing.
-  static func userLoginShell(environment: [String: String]) -> URL { URL(fileURLWithPath: environment["SHELL"] ?? "/bin/zsh") }
+  package static func userLoginShell(environment: [String: String]) -> URL { URL(fileURLWithPath: environment["SHELL"] ?? "/bin/zsh") }
 
   /// What the login shell runs. The answer starts a line of its own, so output a profile leaves without
   /// a trailing newline cannot run into it, and ends its line, so nothing the shell prints as it exits, an
@@ -32,28 +32,30 @@ enum CodexBinary {
   /// `command -v codex` would; `command -v` prints the path itself, so a path with a space comes back whole.
   static let loginShellCommand = #"printf '\n\#(loginShellAnswerPrefix)'; command -v codex; printf '\n'"#
 
-  /// Where a search looks: `thisMac` in production, a fixture directory in tests. `home` is also where
-  /// detection looks for Codex's `.codex/auth.json`, so one fixture root covers both. No field has a
+  /// Where a search looks: `standard(home:)` on the user's home in the app, a fixture directory in tests. `home` is
+  /// also where detection looks for Codex's `.codex/auth.json`, so one fixture root covers both. No field has a
   /// default and none can be changed, so a test names every location it searches.
-  struct Roots: Sendable, Equatable {
+  package struct Roots: Sendable, Equatable {
     let applications: URL
     let home: URL
     let binDirectories: [URL]
 
-    /// This Mac's locations: `/Applications`, the user's home, and Homebrew's bin directories on Apple
-    /// silicon and Intel.
-    static let thisMac = Roots(
-      applications: URL(fileURLWithPath: "/Applications"), home: FileManager.default.homeDirectoryForCurrentUser,
-      binDirectories: [URL(fileURLWithPath: "/opt/homebrew/bin"), URL(fileURLWithPath: "/usr/local/bin")])
+    /// The locations a Mac installs codex in, for the account whose home is `home`: `/Applications`, that home,
+    /// and Homebrew's bin directories on Apple silicon and Intel.
+    package static func standard(home: URL) -> Roots {
+      Roots(
+        applications: URL(fileURLWithPath: "/Applications"), home: home,
+        binDirectories: [URL(fileURLWithPath: "/opt/homebrew/bin"), URL(fileURLWithPath: "/usr/local/bin")])
+    }
   }
 
   /// Resolves the binary against one set of roots, and logs what it decides.
   ///
-  /// Detection and every fetch must hold the same instance, `shared`: what the login shell answered at
+  /// Detection and every fetch must hold the same instance, the one `TokenRationLive` builds: what the login shell answered at
   /// launch reaches a fetch only through it, since a fetch never asks the shell itself. Its configuration
   /// is fixed when it is built. Its state sits behind locks rather than in an actor because launch
   /// detection's search reads it synchronously on a dispatch thread; AGENTS.md records that departure.
-  final class Resolver: Sendable {
+  package final class Resolver: Sendable {
     let roots: Roots
     /// The shell launch detection asks as a last resort, and how long it waits for the answer.
     let loginShell: URL
@@ -77,7 +79,7 @@ enum CodexBinary {
       case finished
     }
 
-    init(
+    package init(
       roots: Roots, loginShell: URL, shellDeadline: TimeInterval = CodexBinary.loginShellDeadline,
       log: @escaping @Sendable (_ message: String) -> Void
     ) {
@@ -86,11 +88,6 @@ enum CodexBinary {
       self.shellDeadline = shellDeadline
       self.log = log
     }
-
-    /// The one production resolver, `CodexUsageProvider`'s default: this Mac's locations, the user's own
-    /// login shell and the app's log.
-    static let shared = Resolver(
-      roots: .thisMac, loginShell: CodexBinary.userLoginShell(environment: ProcessInfo.processInfo.environment), log: { Log.write($0) })
 
     /// Starts launch detection's search, `forDetection()`, and returns at once, so launch never waits on the
     /// login shell. The search runs on a GCD thread rather than one from the cooperative pool,

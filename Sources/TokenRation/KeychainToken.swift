@@ -15,10 +15,7 @@ import os
 /// We only read the current token; we never write or refresh it, so we ride Claude Code's
 /// own refresh cycle.
 enum KeychainToken {
-  /// The tool the app reads the Keychain through.
-  static let securityTool = URL(fileURLWithPath: "/usr/bin/security")
-
-  /// Reads the token stored for `service` through `tool`: `securityTool` in the app, a fixture in tests. A
+  /// Reads the token stored for `service` through `tool`: `/usr/bin/security` in the app, a fixture in tests. A
   /// read the tool fails is described to `onFailure`, with the tool's exit and what it wrote to stderr, before
   /// it throws `notSignedIn`, so a missing item, refused access and a locked Keychain can be told apart. No
   /// deadline: what holds a read up is usually macOS's access or unlock prompt, waiting for the user.

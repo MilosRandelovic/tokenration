@@ -2,29 +2,16 @@ import Foundation
 import Observation
 import UserNotifications
 
-/// What `UpdateChecker` needs of the user-notification center. The app passes `SystemUpdateNotifier`; a
+/// What `UpdateChecker` needs of the user-notification center. The app passes `TokenRationLive`'s `SystemUpdateNotifier`; a
 /// test passes its own, since the real center needs a bundled app, which the test runner is not, and
 /// would put a notification in front of the user.
-protocol UpdateNotifying: Sendable {
+package protocol UpdateNotifying: Sendable {
   /// Asks the user to allow `options`. `UpdateChecker` names them, so what the user is asked to allow is decided
   /// where a test can see it.
   func requestAuthorization(options: UNAuthorizationOptions) async
   func authorizationStatus() async -> UNAuthorizationStatus
   /// Shows `request`. `UpdateChecker` builds it whole, so what the user reads is decided where a test can see it.
   func post(_ request: UNNotificationRequest) async throws
-}
-
-/// The user-notification center, as the app uses it.
-struct SystemUpdateNotifier: UpdateNotifying {
-  func requestAuthorization(options: UNAuthorizationOptions) async {
-    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: options)
-  }
-
-  func authorizationStatus() async -> UNAuthorizationStatus {
-    await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-  }
-
-  func post(_ request: UNNotificationRequest) async throws { try await UNUserNotificationCenter.current().add(request) }
 }
 
 /// Checks GitHub Releases for a newer version, remembers the answer, and notifies once per
@@ -61,7 +48,7 @@ struct SystemUpdateNotifier: UpdateNotifying {
   /// Stand-ins in tests for each of these:
   /// - Parameters:
   ///   - defaults: Where the last check and the versions seen and announced persist: `.standard` in the app.
-  ///   - session: Asks GitHub: `URLSession.uncached` in the app.
+  ///   - session: Asks GitHub: the session `LiveDependencies` makes in the app.
   ///   - notifier: Tells the user: `SystemUpdateNotifier` in the app.
   ///   - currentVersion: What a release is compared with: the bundle's version in the app.
   ///   - log: Where decisions are recorded: the app's log.

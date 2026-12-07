@@ -27,7 +27,7 @@ import UsageState
   /// - Parameters:
   ///   - providers: What detection found: `Provider.detectAll(home:codex:)` in the app.
   ///   - published: The reading each model restores: `UsageStateStore.read()` in the app.
-  ///   - makeProvider: Builds each provider: `makeProvider(_:)` in the app.
+  ///   - makeProvider: Builds each provider: `makeProvider(_:dependencies:)` in the app.
   ///   - makeNetworkMonitor: Makes each model's network monitor: a new `SystemNetworkMonitor` in the app.
   ///   - defaults: Holds the models' persisted state: `.standard` in the app.
   ///   - log: Records decisions: the app's log.
@@ -98,19 +98,19 @@ import UsageState
     do { try publish(state) } catch { log("failed to publish usage state: \(error.localizedDescription)") }
   }
 
-  /// The app's providers: Claude's on the network and the login Keychain, Codex's on the shared resolver, and Grok's
-  /// on the network, the user's `~/.grok` and Homebrew's `grok`. Internal so a test can inspect what it builds, and only inspect: running
-  /// any of them reaches the network, the Keychain, this Mac's codex or the user's Grok Build.
-  nonisolated static func makeProvider(_ provider: Provider) -> any UsageProviding {
+  /// The app's providers, on what `dependencies` reaches: Claude's on its session and the Keychain through its tool,
+  /// Codex's on its resolver, the one detection used, so a path only the login shell found reaches a fetch, and
+  /// Grok's on its session, the `.grok` in its home, and its resolver's bin directories, where Homebrew links `grok`.
+  nonisolated static func makeProvider(_ provider: Provider, dependencies: AppDependencies) -> any UsageProviding {
     switch provider {
     case .claude:
-      ClaudeUsageProvider(session: .uncached, credentials: KeychainCredentials(tool: KeychainToken.securityTool, log: { Log.write($0) }))
-    // The shared resolver, as detection used: see `CodexBinary.Resolver`.
-    case .codex: CodexUsageProvider()
+      ClaudeUsageProvider(
+        session: dependencies.session, credentials: KeychainCredentials(tool: dependencies.keychainTool, log: dependencies.log))
+    case .codex: CodexUsageProvider(binaryResolver: dependencies.codexResolver)
     case .grok:
       GrokUsageProvider(
-        home: FileManager.default.homeDirectoryForCurrentUser, session: .uncached, binDirectories: CodexBinary.Roots.thisMac.binDirectories,
-        log: { Log.write($0) })
+        home: dependencies.home, session: dependencies.session, binDirectories: dependencies.codexResolver.roots.binDirectories,
+        log: dependencies.log)
     }
   }
 

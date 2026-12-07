@@ -91,7 +91,7 @@ import os
   /// Only a satisfied path is online: an unsatisfied one, or one that needs a connection made first, is offline.
   func testOnlyASatisfiedPathIsOnline() {
     let cases: [(status: NWPath.Status, offline: Bool)] = [(.satisfied, false), (.unsatisfied, true), (.requiresConnection, true)]
-    for testCase in cases { XCTAssertEqual(SystemNetworkMonitor.isOffline(testCase.status), testCase.offline, "\(testCase.status)") }
+    for testCase in cases { XCTAssertEqual(NetworkStatus.isOffline(testCase.status), testCase.offline, "\(testCase.status)") }
   }
 }
 

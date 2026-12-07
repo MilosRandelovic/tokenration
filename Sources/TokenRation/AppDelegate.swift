@@ -3,19 +3,29 @@ import UsageState
 
 /// Wires the providers, preferences, and status-bar controller together, and starts polling.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-  // Providers first: Preferences constrains pinned metrics to the providers the panel shows, so a Codex-only
-  // Mac never shows an unpinnable Claude placeholder. This is the launch's one detection, whose search for
-  // codex, which may ask the login shell, runs in the background. Its Codex provider holds `Resolver.shared`,
-  // as the ones polling uses do, so what the shell answers reaches a fetch.
-  private let providers = ProvidersModel(
-    providers: Provider.detectAll(home: FileManager.default.homeDirectoryForCurrentUser, codex: CodexUsageProvider()),
-    published: UsageStateStore.read(), makeProvider: ProvidersModel.makeProvider, makeNetworkMonitor: { SystemNetworkMonitor() },
-    defaults: .standard, log: { Log.write($0) }, publish: UsageStateStore.write)
-  private lazy var prefs = Preferences(available: providers.available, defaults: .standard, log: { Log.write($0) })
-  private let updates = UpdateChecker(
-    defaults: .standard, session: .uncached, notifier: SystemUpdateNotifier(),
-    currentVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, log: { Log.write($0) })
+  private let log: @Sendable (_ message: String) -> Void
+  private let providers: ProvidersModel
+  private let prefs: Preferences
+  private let updates: UpdateChecker
   private var statusBar: StatusBarController?
+
+  init(dependencies: AppDependencies) {
+    log = dependencies.log
+    // Providers first: Preferences constrains pinned metrics to the providers the panel shows, so a Codex-only
+    // Mac never shows an unpinnable Claude placeholder. This is the launch's one detection, whose search for
+    // codex, which may ask the login shell, runs in the background. Its Codex provider holds the dependencies'
+    // resolver, as the ones polling uses do, so what the shell answers reaches a fetch.
+    providers = ProvidersModel(
+      providers: Provider.detectAll(home: dependencies.home, codex: CodexUsageProvider(binaryResolver: dependencies.codexResolver)),
+      published: dependencies.published, makeProvider: { ProvidersModel.makeProvider($0, dependencies: dependencies) },
+      makeNetworkMonitor: dependencies.makeNetworkMonitor, defaults: dependencies.defaults, log: dependencies.log,
+      publish: dependencies.publish)
+    prefs = Preferences(available: providers.available, defaults: dependencies.defaults, log: dependencies.log)
+    updates = UpdateChecker(
+      defaults: dependencies.defaults, session: dependencies.session, notifier: dependencies.notifier, currentVersion: dependencies.version,
+      log: dependencies.log)
+    super.init()
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     providers.onMetricsSettled = { [weak self] knownIDs, settled in self?.prefs.reconcile(knownIDs: knownIDs, settled: settled) }
@@ -32,30 +42,20 @@ import UsageState
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    Log.write("app terminating")
+    log("app terminating")
     providers.stopAll()
     updates.stop()
   }
 
   @objc private func systemWillSleep() {
-    Log.write("system sleeping")
+    log("system sleeping")
     providers.stopAll()
     updates.stop()
   }
 
   @objc private func systemDidWake() {
-    Log.write("system woke")
+    log("system woke")
     providers.startAll()
     updates.start()
   }
-}
-
-extension URLSession {
-  /// The session the app's clients ask the network through. It keeps no HTTP cache: the app publishes what it
-  /// keeps of a reading itself, so the system cache would only hold a second copy of each request and response.
-  static let uncached: URLSession = {
-    let configuration = URLSessionConfiguration.default
-    configuration.urlCache = nil
-    return URLSession(configuration: configuration)
-  }()
 }

@@ -214,3 +214,10 @@ struct HangingFixture {
     return count
   }
 }
+
+/// Stands in for the notification center where a test needs one but never notifies: nothing is asked or shown.
+struct SilentNotifier: UpdateNotifying {
+  func requestAuthorization(options: UNAuthorizationOptions) async {}
+  func authorizationStatus() async -> UNAuthorizationStatus { .denied }
+  func post(_ request: UNNotificationRequest) async throws {}
+}

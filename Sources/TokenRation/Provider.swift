@@ -22,7 +22,7 @@ enum Provider: String, CaseIterable, Sendable {
   /// shell profile sets is findable no other way. Asking runs the user's login profile, so this runs once,
   /// where the app is wired together. Never itself prompts for Keychain access. `home` is where the Claude
   /// check looks for Claude Code's `.claude` directory and the Grok check for Grok Build's sign-in, and `codex` runs
-  /// Codex's check, `detectSetUp()`. The app passes the user's home and a provider on `CodexBinary.Resolver.shared`,
+  /// Codex's check, `detectSetUp()`. The app passes the user's home and a provider on `LiveDependencies.codexResolver`,
   /// the resolver every fetch uses; a test passes a fixture home and its own.
   static func detectAll(home: URL, codex: CodexUsageProvider) -> [Provider] {
     allCases.filter { provider in

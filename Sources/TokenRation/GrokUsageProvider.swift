@@ -91,7 +91,7 @@ struct GrokUsageProvider: UsageProviding {
   let provider = Provider.grok
   /// The user's home in the app, a fixture in tests: where `~/.grok` is.
   let home: URL
-  /// Asks the billing endpoint: `URLSession.uncached` in the app, a stub in tests.
+  /// Asks the billing endpoint: the session `LiveDependencies` makes in the app, a stub in tests.
   let session: URLSession
   /// Where `grok` is looked for after Grok Build's own `~/.grok/bin`: Homebrew's in the app, a fixture in tests.
   let binDirectories: [URL]

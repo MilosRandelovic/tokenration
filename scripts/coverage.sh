@@ -32,18 +32,18 @@ trap 'rm -rf "$coverage_temporary_directory"' EXIT
 logic_report="$coverage_temporary_directory/logic.json"
 mcp_report="$coverage_temporary_directory/mcp.json"
 
-# The launchers, the views, the start-up wiring and the user's log are left out: no test runs them, by the rule
-# that tests never reach this Mac's real state.
+# The launchers, the live dependencies, the views and the start-up wiring are left out: no test runs them, by the
+# rule that tests never reach this Mac's real state.
 xcrun llvm-cov export "$test_binary" \
   -instr-profile="$profile" \
   -summary-only \
-  -ignore-filename-regex='(^|/)(Tests|\.build)/|/Sources/(TokenRationLauncher|TokenRationMCPLauncher)/|/Sources/TokenRation/(Application|AppDelegate|Log|StatusBarController|UsagePanelView)\.swift' \
+  -ignore-filename-regex='(^|/)(Tests|\.build)/|/Sources/(TokenRationLive|TokenRationLauncher|TokenRationMCPLauncher)/|/Sources/TokenRation/(Application|AppDelegate|StatusBarController|UsagePanelView)\.swift' \
   > "$logic_report"
 
 xcrun llvm-cov export "$mcp_binary" \
   -instr-profile="$profile" \
   -summary-only \
-  -ignore-filename-regex='(^|/)(Tests|\.build)/|/Sources/(UsageState|TokenRation|TokenRationLauncher|TokenRationMCPLauncher)/' \
+  -ignore-filename-regex='(^|/)(Tests|\.build)/|/Sources/(UsageState|TokenRation|TokenRationLive|TokenRationLauncher|TokenRationMCPLauncher)/' \
   > "$mcp_report"
 
 "$script_directory/check-coverage.sh" "Core and application model" "$logic_report" 90 80 80

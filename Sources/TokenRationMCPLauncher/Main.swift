@@ -1,14 +1,5 @@
-import Foundation
-import TokenRationMCP
-import UsageState
+import TokenRationLive
 
-/// Process entry point. The server lives in the `TokenRationMCP` library; this launcher serves it the published
-/// reading over stdin and stdout.
-@main enum EntryPoint {
-  static func main() {
-    let fallback = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    let server = MCPServer(
-      version: MCPServer.bundledVersion(executable: Bundle.main.executableURL, fallback: fallback), readState: { UsageStateStore.read() })
-    server.serve(readLine: { readLine(strippingNewline: true) }, write: { FileHandle.standardOutput.write(Data(($0 + "\n").utf8)) })
-  }
-}
+/// Process entry point. The server lives in the `TokenRationMCP` library and what it reads in `TokenRationLive`;
+/// this launcher only starts it.
+@main enum EntryPoint { static func main() { LiveDependencies.runMCP() } }

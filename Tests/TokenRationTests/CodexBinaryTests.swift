@@ -195,25 +195,21 @@ final class CodexBinaryTests: XCTestCase {
       ].map { root.appendingPathComponent($0).path })
   }
 
-  /// `Roots.thisMac` is this Mac's real locations, with the extension between ChatGPT and Homebrew, and the
-  /// production resolver searches it. Only the extensions directory is read from disk, so a fixture home
-  /// keeps this deterministic.
-  func testThisMacRootsAreTheRealLocations() throws {
+  /// `Roots.standard(home:)` is a Mac's real locations around the home it is given, with the extension between
+  /// ChatGPT and Homebrew. Only the extensions directory is read from disk, so a fixture home keeps this
+  /// deterministic.
+  func testStandardRootsAreTheRealLocations() throws {
     let root = try makeRoot()
     let extensionBinary = try makeExecutable(
       "home/.vscode/extensions/openai.chatgpt-1.0.0-darwin-arm64/bin/macos-aarch64/codex", under: root)
-    let thisMacWithAFixtureHome = CodexBinary.Roots(
-      applications: CodexBinary.Roots.thisMac.applications, home: root.appendingPathComponent("home"),
-      binDirectories: CodexBinary.Roots.thisMac.binDirectories)
+    let standard = CodexBinary.Roots.standard(home: root.appendingPathComponent("home"))
     XCTAssertEqual(
-      CodexBinary.candidates(in: thisMacWithAFixtureHome),
+      CodexBinary.candidates(in: standard),
       [
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "/Applications/ChatGPT.app/Contents/Resources/codex",
         extensionBinary, "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
       ])
-    XCTAssertEqual(
-      CodexBinary.Roots.thisMac.home, FileManager.default.homeDirectoryForCurrentUser, "detection reads Codex's credentials under it")
-    XCTAssertEqual(CodexBinary.Resolver.shared.roots, .thisMac, "the production resolver searches this Mac")
+    XCTAssertEqual(standard.home, root.appendingPathComponent("home"), "detection reads Codex's credentials under the home given")
   }
 
   /// Every supported install is found, and where both ChatGPT layouts exist the current one wins. The
@@ -842,16 +838,16 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.answerRan.path), "the fetch ran what the shell found")
   }
 
-  /// The shared resolver waits `loginShellDeadline`, which stays a few seconds: long enough for a profile
+  /// A resolver waits `loginShellDeadline` unless given another, and it stays a few seconds: long enough for a profile
   /// that does real work, such as running Homebrew's `shellenv`, and short enough for the first Codex reading,
   /// which waits for it. The CHANGELOG promises a lookup that gives up after a few seconds.
-  func testProductionShellDeadlineIsAFewSeconds() {
-    XCTAssertEqual(CodexBinary.Resolver.shared.shellDeadline, CodexBinary.loginShellDeadline)
+  func testShellDeadlineIsAFewSeconds() {
+    let root = FileManager.default.temporaryDirectory
+    let resolver = CodexBinary.Resolver(
+      roots: CodexBinary.Roots(applications: root, home: root, binDirectories: []), loginShell: root, log: { _ in })
+    XCTAssertEqual(resolver.shellDeadline, CodexBinary.loginShellDeadline)
     XCTAssertGreaterThanOrEqual(CodexBinary.loginShellDeadline, 2, "long enough for a profile that does real work")
     XCTAssertLessThanOrEqual(CodexBinary.loginShellDeadline + 2 * CodexBinary.loginShellTerminationGrace, 10)
-    XCTAssertEqual(
-      CodexBinary.Resolver.shared.loginShell, CodexBinary.userLoginShell(environment: ProcessInfo.processInfo.environment),
-      "the user's own login shell")
   }
 
   /// The production login shell is the account's own: `SHELL` when TokenRation starts with one, zsh,
@@ -940,15 +936,6 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertFalse(logged.value.contains { $0.contains("could not start") }, "turned away before any launch; logged: \(logged.value)")
   }
 
-  /// Detection and every fetch share one resolver because both go through a provider built with its
-  /// default, `detectSetUp()` for detection and `fetch()` for polling. That default is the one place
-  /// the production resolver is named, so this pins it. Detection's own construction, in `AppDelegate`,
-  /// cannot be evaluated without running real detection, so this and
-  /// `testProvidersModelBuildsCodexOnTheSharedResolver` are as close as the suite gets to it.
-  func testProviderResolvesThroughTheSharedResolverByDefault() {
-    XCTAssertTrue(CodexUsageProvider().binaryResolver === CodexBinary.Resolver.shared)
-  }
-
   /// The reported scenario end to end, through the real search: ChatGPT moves codex into `codex-cli/`,
   /// the next fetch finds it there, and each change is logged, a codex that goes altogether and one that
   /// comes back included. A miss is reported once, not on every attempt while codex stays gone.
@@ -975,12 +962,6 @@ final class CodexBinaryTests: XCTestCase {
         "[codex] detection: using \(earlier)", "[codex] \(earlier) is no longer an executable file; now using \(current)",
         "[codex] \(current) is no longer an executable file; no replacement found", "[codex] now using \(current)",
       ])
-  }
-
-  /// The fetches ProvidersModel builds use the shared resolver, the one detection used, so a path only the
-  /// login shell found reaches them.
-  @MainActor func testProvidersModelBuildsCodexOnTheSharedResolver() {
-    XCTAssertTrue((ProvidersModel.makeProvider(.codex) as? CodexUsageProvider)?.binaryResolver === CodexBinary.Resolver.shared)
   }
 
   /// Detection only looks for codex and never runs the one it finds, so the login shell stays the one

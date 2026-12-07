@@ -50,6 +50,24 @@ final class FreshnessTests: XCTestCase {
     XCTAssertEqual(decoded.pollIntervalSeconds, 300)
     XCTAssertEqual(decoded.providers[0].updatedAt?.timeIntervalSince1970 ?? 0, now.timeIntervalSince1970, accuracy: 1)
   }
+
+  /// The store writes the file it is given, making its directory, and reads it back; a file that is missing or
+  /// is not a reading reads as none.
+  func testStoreWritesAndReadsTheFileItIsGiven() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tokenration-state-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("nested/usage.json")
+    XCTAssertNil(UsageStateStore.read(from: file), "no file yet")
+
+    let now = Date()
+    try UsageStateStore.write(UsageState(writtenAt: now, pollIntervalSeconds: 300, providers: [provider(updatedAt: now)]), to: file)
+    let read = try XCTUnwrap(UsageStateStore.read(from: file))
+    XCTAssertEqual(read.schemaVersion, UsageState.currentSchemaVersion)
+    XCTAssertEqual(read.providers.map(\.provider), ["claude"])
+
+    try Data("not a reading".utf8).write(to: file)
+    XCTAssertNil(UsageStateStore.read(from: file))
+  }
 }
 
 // MARK: - The MCP summary line carries the state, not just the numbers

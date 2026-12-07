@@ -13,8 +13,9 @@ struct CodexUsageProvider: UsageProviding {
   /// Hard ceiling for the whole exchange — spawn, initialize, query, parse.
   var timeout: TimeInterval = 20
   /// How the executable is found: through `forFetch()` for a fetch, and the search `startDetection()` starts
-  /// for launch detection. The default is the one production resolver; a test supplies its own.
-  var binaryResolver = CodexBinary.Resolver.shared
+  /// for launch detection: the one `TokenRationLive` builds in the app, so detection and every fetch share it, and
+  /// a fixture of a test's own in tests.
+  var binaryResolver: CodexBinary.Resolver
 
   /// Whether Codex is set up on this Mac: its credentials file exists, which signing in to Codex leaves by default.
   /// A binary is then looked for in the background (`CodexBinary.Resolver.startDetection()`), whose result
