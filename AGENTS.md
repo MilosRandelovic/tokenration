@@ -6,7 +6,7 @@ A native macOS **menu-bar app** (SwiftUI + AppKit, Swift 6, macOS 14+) that show
 
 ## Architecture
 
-The package is layered as Session Logbook's is: `UsageState`, the shared state file; two libraries, `TokenRation`, holding the whole app, and `TokenRationMCP`, the MCP server; `TokenRationLive`, which builds everything either reaches on this Mac; and a thin launcher for each, `TokenRationLauncher` and `TokenRationMCPLauncher`, which call `LiveDependencies.runApp()` and `runMCP()` and build the `TokenRation` and `tokenration-mcp` products the bundle and the cask name. `UsageState` is at the bottom and depends on none of the others. `TokenRation` and `TokenRationMCP` each depend on `UsageState`, and neither imports the other. `TokenRationLive` depends on all three. Each launcher depends on `TokenRationLive` alone. Tests import `UsageState` and the two libraries, never `TokenRationLive` or a launcher, and `make test` passes `--explicit-target-dependency-import-check error` so an import the test target does not declare fails the build. Everything below is in `Sources/TokenRation/` unless its path says otherwise.
+The package is layered as Session Logbook's is: `UsageState`, the shared state file; two libraries, `TokenRation`, holding the whole app, and `TokenRationMCP`, the MCP server; `TokenRationLive`, which builds everything either reaches on this Mac; and a thin launcher for each, `TokenRationLauncher` and `TokenRationMCPLauncher`, which call `LiveDependencies.runApp()` and `runMCP()` and build the `TokenRation` and `tokenration-mcp` products the bundle and the cask name. `UsageState` is at the bottom and depends on none of the others. `TokenRation` and `TokenRationMCP` each depend on `UsageState`, and neither imports the other. `TokenRationLive` depends on all three. Each launcher depends on `TokenRationLive` alone. `tokenration-mcp` links the app library through `TokenRationLive`, as Session Logbook's server does, so each agent session's server loads the app's frameworks. Tests import `UsageState` and the two libraries, never `TokenRationLive` or a launcher, and `make test` passes `--explicit-target-dependency-import-check error` so an import the test target does not declare fails the build. Everything below is in `Sources/TokenRation/` unless its path says otherwise.
 
 - `AppDependencies.swift` — everything the app reaches on this Mac, given to it whole: the roots the providers look in, defaults, session, log, published reading and where it publishes, network monitor, notifier, version and Keychain tool, plus the codex resolver it builds from those roots and the login shell it is given. The file also holds `URLSession.makeUncached()`.
 - `Application.swift` — `Application.run(dependencies:)`, which starts the AppKit menu-bar app.
@@ -31,9 +31,9 @@ The package is layered as Session Logbook's is: `UsageState`, the shared state f
 - `Preferences.swift` — `@Observable`; which metrics are pinned (UserDefaults).
 - `Sources/UsageState/` — shared library: the `usage.json` schema plus atomic read/write of a file it is given. Both the app and the MCP server depend on it; keep it free of app types.
 - `Sources/TokenRationMCP/MCPServer.swift` — the bundled stdio MCP server (one tool: `get_usage`), on the reading it is given. `LiveDependencies.runMCP()` gives it the published reading and serves stdin and stdout.
-- `Sources/TokenRationLive/` — `LiveDependencies`, which builds the real dependencies and starts the app or the server on them, with the app's `Log`, `SystemNetworkMonitor` and `SystemUpdateNotifier`. Only the launchers import it, and nothing in it decides anything, since no test reaches it.
+- `Sources/TokenRationLive/` — `LiveDependencies`, which builds the real dependencies and starts the app or the server on them, with the app's `Log`, `SystemNetworkMonitor` and `SystemUpdateNotifier`. Only the launchers import it, and nothing in it decides anything, since no test reaches it. Which session and Keychain tool the live app gets (`URLSession.makeUncached()`, `/usr/bin/security`) is therefore held by review.
 - `Makefile` — the entry point CI uses (`make lint`, `make coverage`, `make app`, `make release`).
-- `scripts/` — `common.sh` (shared bundle assembly + `SHORT_VERSION`), `build-app.sh` (ad-hoc local build), `release.sh` (distributable build + cask update). Nothing but the Makefile lives at the repo root.
+- `scripts/` — `common.sh` (shared bundle assembly + `SHORT_VERSION`), `build-app.sh` (ad-hoc local build), `release.sh` (distributable build + cask update), `coverage.sh` (the suite with coverage, measured in two areas against their floors), `check-coverage.sh` (compares one report's totals with its floors). Nothing but the Makefile lives at the repo root.
 - `Tests/TokenRationTests/` — XCTest suite, one file per area; how it is built and what it may reach are under Tests.
 
 ## Conventions / gotchas
@@ -113,7 +113,7 @@ Merging the cask PR touches only the tap, so it cannot re-trigger this workflow 
 
 ```sh
 make build
-make lint                       # what CI checks first: swift format lint --strict
+make lint                       # what CI's format job runs: swift format lint --strict
 make test                       # pinning, reconciliation, backoff, timeouts, freshness, finding codex
 make coverage                   # the suite with coverage, failing below its floors (what CI runs)
 make format                     # CI fails on unformatted sources
