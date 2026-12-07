@@ -12,17 +12,17 @@ import XCTest
     let builtIn = NSRect(x: 0, y: 0, width: 1728, height: 1117)
     let external = NSRect(x: 1728, y: -964, width: 1440, height: 2560)
     let onBuiltIn = NSRect(x: 1400, y: 1085, width: 120, height: 32)
-    let carried = StatusBarController.statusItemRect(onBuiltIn, movedFrom: builtIn, to: external)
+    let carried = MenuBarLayout.statusItemRect(onBuiltIn, movedFrom: builtIn, to: external)
     XCTAssertEqual(carried, NSRect(x: 1728 + 1440 - 328, y: -964 + 2560 - 32, width: 120, height: 32))
-    XCTAssertEqual(StatusBarController.statusItemRect(carried, movedFrom: external, to: builtIn), onBuiltIn, "and back again")
+    XCTAssertEqual(MenuBarLayout.statusItemRect(carried, movedFrom: external, to: builtIn), onBuiltIn, "and back again")
   }
 
   /// A metric names its provider only when the pins span more than one: a bar of one provider's metrics needs no name.
   func testProviderIsNamedOnlyWhenPinsSpanProviders() {
-    XCTAssertFalse(StatusBarController.namesProviders(pinned: ["claude:session", "claude:weekly", "claude:model:opus"]))
-    XCTAssertFalse(StatusBarController.namesProviders(pinned: ["codex:window"]))
-    XCTAssertTrue(StatusBarController.namesProviders(pinned: ["claude:session", "codex:window"]))
-    XCTAssertTrue(StatusBarController.namesProviders(pinned: ["claude:session", "claude:weekly", "grok:window"]))
+    XCTAssertFalse(MenuBarLayout.namesProviders(pinned: ["claude:session", "claude:weekly", "claude:model:opus"]))
+    XCTAssertFalse(MenuBarLayout.namesProviders(pinned: ["codex:window"]))
+    XCTAssertTrue(MenuBarLayout.namesProviders(pinned: ["claude:session", "codex:window"]))
+    XCTAssertTrue(MenuBarLayout.namesProviders(pinned: ["claude:session", "claude:weekly", "grok:window"]))
   }
 
   /// A glyph means one kind of limit whichever provider reports it, so the same kind looks the same across tabs.

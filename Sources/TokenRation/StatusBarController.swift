@@ -256,12 +256,7 @@ private struct PanelRoot: View {
     guard let windowScreen = window.screen, windowScreen.displayNumber != openedOnDisplay,
       let opened = NSScreen.screens.first(where: { $0.displayNumber == openedOnDisplay })
     else { return rect }
-    return Self.statusItemRect(rect, movedFrom: windowScreen.frame, to: opened.frame)
-  }
-
-  /// A status item's frame on another display's menu bar: the items keep their distance from the right edge and the top.
-  static func statusItemRect(_ rect: NSRect, movedFrom source: NSRect, to target: NSRect) -> NSRect {
-    NSRect(x: target.maxX - (source.maxX - rect.minX), y: target.maxY - (source.maxY - rect.minY), width: rect.width, height: rect.height)
+    return MenuBarLayout.statusItemRect(rect, movedFrom: windowScreen.frame, to: opened.frame)
   }
 
   private func stopMonitors() {
@@ -276,7 +271,7 @@ private struct PanelRoot: View {
   /// All pinned metrics laid out left-to-right into one template image.
   private func compositeImage(ids: [String]) -> NSImage {
     let height = max(NSStatusBar.system.thickness, 22)
-    let namesProvider = Self.namesProviders(pinned: ids)
+    let namesProvider = MenuBarLayout.namesProviders(pinned: ids)
     let segments = ids.map { segment(id: $0, namingProvider: namesProvider) }
     let segmentGap: CGFloat = 10
     let sidePad: CGFloat = 4
@@ -293,10 +288,6 @@ private struct PanelRoot: View {
     image.isTemplate = true  // macOS tints to the menu-bar foreground colour
     return image
   }
-
-  /// Whether each metric names its provider: only when the pins span more than one, since a glyph means the same kind
-  /// of limit for every provider and a bar of one provider's metrics needs no name to tell them apart.
-  static func namesProviders(pinned ids: [String]) -> Bool { Set(ids.compactMap { Provider.owning(metricID: $0) }).count > 1 }
 
   /// One metric, its value over its countdown. A bar of one provider's metrics keeps the glyph to their left, centred
   /// on both rows. A bar spanning providers puts the glyph beside the value and leads the countdown with the provider's
