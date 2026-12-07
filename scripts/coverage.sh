@@ -12,9 +12,10 @@ coverage_directory="$(dirname "$coverage_json")"
 build_directory="$(dirname "$coverage_directory")"
 profile="$coverage_directory/default.profdata"
 # SwiftPM names the test bundle after the test target or after the package, depending on its build system.
+# When both exist, the newer one is the current build: -nt is also true when only the package-named bundle exists.
 test_binary="$build_directory/TokenRationTests.xctest/Contents/MacOS/TokenRationTests"
 package_test_binary="$build_directory/TokenRationPackageTests.xctest/Contents/MacOS/TokenRationPackageTests"
-if [[ ! -e "$test_binary" && -e "$package_test_binary" ]]; then
+if [[ "$package_test_binary" -nt "$test_binary" ]]; then
   test_binary="$package_test_binary"
 fi
 mcp_binary="$build_directory/tokenration-mcp"
