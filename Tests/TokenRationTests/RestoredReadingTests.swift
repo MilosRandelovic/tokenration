@@ -57,4 +57,20 @@ import os
       restoring: published(updatedAt: Date()), network: StubNetwork(), log: discardLog)
     XCTAssertFalse(model.snapshot.hasData, "a Codex reading must not appear under Claude")
   }
+
+  /// A restored metric is found by its id and keeps the provider its id names, Claude's when the id names none, as an
+  /// id from before ids were namespaced does.
+  func testRestoredMetricsAreFoundByIdAndKeepTheirProvider() throws {
+    func metric(_ id: String) -> MetricUsage {
+      MetricUsage(id: id, title: id, usedPercent: 41, value: "41%", detail: "41% used", severity: "normal", resetsAt: nil)
+    }
+    let restored = try XCTUnwrap(
+      UsageSnapshot(
+        restoring: ProviderUsage(
+          provider: "codex", displayName: "Codex", status: "ok", error: nil, updatedAt: Date(), rateLimitedUntil: nil,
+          metrics: [metric("codex:window"), metric("session")])))
+    XCTAssertEqual(restored.metric(id: "codex:window")?.provider, .codex)
+    XCTAssertEqual(restored.metric(id: "session")?.provider, .claude)
+    XCTAssertNil(restored.metric(id: "codex:session"))
+  }
 }

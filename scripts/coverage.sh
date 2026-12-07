@@ -46,5 +46,5 @@ xcrun llvm-cov export "$mcp_binary" \
   -ignore-filename-regex='(^|/)(Tests|\.build)/|/Sources/(UsageState|TokenRation|TokenRationLive|TokenRationLauncher|TokenRationMCPLauncher)/' \
   > "$mcp_report"
 
-"$script_directory/check-coverage.sh" "Core and application model" "$logic_report" 90 80 80
-"$script_directory/check-coverage.sh" "MCP server" "$mcp_report" 90 85 75
+"$script_directory/check-coverage.sh" "Core and application model" "$logic_report" 90 90 90
+"$script_directory/check-coverage.sh" "MCP server" "$mcp_report" 90 90 90

@@ -125,6 +125,16 @@ final class GrokUsageProviderTests: XCTestCase {
     XCTAssertThrowsError(try GrokSignIn.read(home: home), "no xAI sign-in is no sign-in")
   }
 
+  /// A sign-in with neither an expiry nor an issue time is still a sign-in, but one whose expiry cannot be told, so
+  /// it is taken as run out and Grok Build, which knows, is asked instead.
+  func testUndatedSignInIsTakenAsRunOut() throws {
+    try signIn([["key": "undated", "auth_mode": "oidc", "oidc_issuer": "https://auth.x.ai"]])
+    let undated = try GrokSignIn.read(home: home)
+    XCTAssertEqual(undated.key, "undated")
+    XCTAssertNil(undated.expiresAt)
+    XCTAssertFalse(undated.isCurrent(at: Date()))
+  }
+
   /// No sign-in is a sign-in problem, reported before any fetch; an expired token is not one, since a fetch has Grok
   /// Build renew it. The fingerprint follows the token, so a renewal or a sign-in ends a sign-in hold.
   func testMissingSignInIsTheOnlyCredentialProblem() async throws {
@@ -341,6 +351,14 @@ final class GrokUsageProviderTests: XCTestCase {
       try metrics(#"{"monthlyLimit":{"val":10000},"used":{"val":2500},"billingPeriodEnd":"2026-12-01T00:00:00+00:00"}"#).first)
     XCTAssertEqual(allowance.barText, "25%")
     XCTAssertNotNil(allowance.resetsAt)
+  }
+
+  /// A limit or a cap with no use reported against it is unused, rather than dropped.
+  func testUseLeftOutIsNoneUsed() throws {
+    let unused = try metrics(#"{"monthlyLimit":{"val":10000},"onDemandCap":{"val":5000}}"#)
+    XCTAssertEqual(unused.map(\.id), ["grok:window", "grok:on-demand"])
+    XCTAssertEqual(unused.map(\.barText).first, "0%")
+    XCTAssertEqual(unused.last?.fraction, 0)
   }
 
   /// On-demand spend shows against its cap once one is set, and prepaid credit while any remains; at zero, as an

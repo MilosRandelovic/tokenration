@@ -39,6 +39,22 @@ final class ClaudeUsageProviderTests: XCTestCase {
     XCTAssertEqual(reading.metrics.map(\.id), ["claude:spend"])
   }
 
+  /// Fields the endpoint leaves out take their defaults rather than drop the row: a scoped limit with no model name
+  /// is "Model", a limit with no percentage is at 0 %, and spend with no amount is zero, read in dollars and cents.
+  func testMissingFieldsTakeTheirDefaults() async throws {
+    let body = #"{"limits":[{"kind":"weekly_scoped"}],"spend":{"used":{},"limit":{"amount_minor":5000},"percent":25}}"#
+    let reading = try await provider(answering: StubURLProtocol.respond(200, body: body)).fetch()
+    XCTAssertEqual(reading.metrics.map(\.id), ["claude:model:Model", "claude:spend"])
+    let scoped = try XCTUnwrap(reading.metrics.first)
+    XCTAssertEqual(scoped.title, "Model (weekly)")
+    XCTAssertEqual(scoped.barText, "0%")
+    let spend = try XCTUnwrap(reading.metrics.last)
+    XCTAssertEqual(
+      spend.valueText,
+      "\(Money.string(0, currency: "USD", fractionDigits: 2)) / \(Money.string(50, currency: "USD", fractionDigits: 2)) · 25%")
+    XCTAssertEqual(spend.fraction, 0.25)
+  }
+
   /// The request carries the OAuth token, the `anthropic-beta` header Claude Code sends, and TokenRation's
   /// `User-Agent`.
   func testRequestCarriesTheTokenAndHeaders() async throws {

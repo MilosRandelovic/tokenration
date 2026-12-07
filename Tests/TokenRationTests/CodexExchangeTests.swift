@@ -172,6 +172,25 @@ final class CodexExchangeTests: XCTestCase {
     XCTAssertEqual(fixture.waitForExit(), 0, "the child must be terminated once it has answered")
   }
 
+  /// An error reply to the query is a response that cannot be read, not a sign-in problem. One to `initialize` does
+  /// not end the exchange, since codex's query was sent without waiting for it and its own reply decides.
+  func testErrorReplyToTheQueryIsABadResponse() async throws {
+    let fixture = try HangingFixture(
+      prelude: "printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"init\"}}\\n'\n"
+        + "printf '{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32603,\"message\":\"query\"}}\\n'\n")
+    addTeardownBlock {
+      fixture.killSurvivors()
+      fixture.cleanUp()
+    }
+    let logged = Box<[String]>([])
+    do {
+      _ = try await CodexUsageProvider.readRateLimits(binary: fixture.url.path, timeout: 5, log: { logged.value.append($0) })
+      XCTFail("an error reply must not return a result")
+    } catch UsageError.badResponse {} catch { XCTFail("expected badResponse, got \(error)") }
+    XCTAssertEqual(logged.value.filter { $0.contains("refused") }.count, 1, "logged: \(logged.value)")
+    XCTAssertTrue(logged.value.contains { $0.hasPrefix("[codex] request 2 refused") }, "logged: \(logged.value)")
+  }
+
   /// A child that closes its stdout and stays up ends the exchange at that end-of-file, as a bad response,
   /// well inside its timeout: it has not exited, so nothing else ends the exchange before the watchdog. The
   /// SIGTERM that then ends it is TokenRation's, so no exit is logged for it.

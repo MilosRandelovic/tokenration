@@ -95,6 +95,14 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
     // A shorter version is the same as one zero-padded, so neither direction is "newer".
     XCTAssertFalse(UpdateChecker.isNewer("0.1", than: "0.1.0"))
     XCTAssertFalse(UpdateChecker.isNewer("0.1.0", than: "0.1"))
+    // A part that is not a number counts as zero, on either side.
+    XCTAssertFalse(UpdateChecker.isNewer("1.0.beta", than: "1.0.0"))
+    XCTAssertTrue(UpdateChecker.isNewer("1.0.1", than: "1.0.beta"))
+  }
+
+  /// The About link opens the latest release of this repository.
+  func testReleasesLinkIsTheLatestRelease() {
+    XCTAssertEqual(makeChecker().releasesURL.absoluteString, "https://github.com/MilosRandelovic/tokenration/releases/latest")
   }
 
   /// A recorded check must suppress the next request for the whole gap; without this the panel

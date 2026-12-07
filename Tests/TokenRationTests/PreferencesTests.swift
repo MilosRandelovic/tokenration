@@ -35,6 +35,22 @@ import os
     XCTAssertEqual(prefs.shownMetricIDs, ["codex:window"])
   }
 
+  /// A pin toggles on and off and the change is kept and announced, but the last pin stays: the menu bar never goes
+  /// empty.
+  func testToggleKeepsTheLastPin() {
+    let defaults = makeDefaults()
+    let prefs = Preferences(available: [.codex], defaults: defaults, log: discardLog)
+    let changes = Box(0)
+    prefs.onChange = { changes.value += 1 }
+    prefs.toggle("codex:session")
+    XCTAssertTrue(prefs.isShown("codex:session"))
+    prefs.toggle("codex:window")
+    XCTAssertFalse(prefs.isShown("codex:window"))
+    prefs.toggle("codex:session")
+    XCTAssertTrue(prefs.isShown("codex:session"), "the last pin stays")
+    XCTAssertEqual(defaults.stringArray(forKey: "shownMetricIDs"), ["codex:session"])
+    XCTAssertEqual(changes.value, 3)
+  }
 }
 
 // MARK: - Pins for metrics that vanish from a snapshot

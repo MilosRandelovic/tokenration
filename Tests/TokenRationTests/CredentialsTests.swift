@@ -93,6 +93,13 @@ final class KeychainTokenTests: XCTestCase {
     XCTAssertEqual(logged.value, [])
   }
 
+  /// The fingerprint is of the token the tool reads, so a sign-in that replaces the token reads as a change.
+  func testFingerprintIsOfTheTokenRead() throws {
+    let tool = try makeTool("echo '{\"claudeAiOauth\":{\"accessToken\":\"sk-fixture\"}}'\n")
+    let credentials = KeychainCredentials(tool: tool, log: discardLog)
+    XCTAssertEqual(try credentials.fingerprint(), KeychainToken.fingerprint(of: "sk-fixture"))
+  }
+
   /// A read the tool fails says why in the log, with the tool's exit and what it wrote to stderr: without it a
   /// missing item, refused access and a locked Keychain all read as "Not signed in to Claude Code." with
   /// nothing more. The same failure is logged once, since credentials are read on every attempt and panel

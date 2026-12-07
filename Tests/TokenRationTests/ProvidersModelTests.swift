@@ -163,6 +163,57 @@ import os
     XCTAssertEqual(model.model(for: .claude)?.isOffline, false)
   }
 
+  /// A providers model of Claude, whose fetch succeeds, and Codex, whose fetch fails and whose sign-in is missing.
+  private func claudeAndFailingCodex(log: @escaping @Sendable (String) -> Void = discardLog) -> ProvidersModel {
+    ProvidersModel(
+      providers: [.claude, .codex], published: nil,
+      makeProvider: { provider in
+        StubProvider(
+          provider: provider,
+          outcome: {
+            guard provider == .claude else { throw UsageError.badResponse }
+            return snapshot("claude:fetched")
+          }, credentialFault: provider == .codex ? .notSignedIn : nil)
+      }, makeNetworkMonitor: { StubNetwork() }, defaults: makeDefaults(), log: log, publish: { _ in })
+  }
+
+  /// The panel's view across providers: tabs only for more than one, the selected tab's model, a metric found by its
+  /// id whichever provider has it, and an error flagged once any provider is failing.
+  func testThePanelsViewSpansEveryProvider() async {
+    let model = claudeAndFailingCodex()
+    XCTAssertTrue(model.showsTabs)
+    XCTAssertFalse(model.hasError, "nothing has failed before a fetch")
+    await model.refreshAll(trigger: "test")
+    XCTAssertTrue(model.selectedModel === model.model(for: .claude), "Claude's tab is selected first")
+    XCTAssertEqual(model.metric(id: "claude:fetched")?.id, "claude:fetched")
+    XCTAssertNil(model.metric(id: "codex:window"))
+    XCTAssertTrue(model.hasError, "Codex is failing")
+
+    let single = ProvidersModel(
+      providers: [.codex], published: nil, makeProvider: { StubProvider(provider: $0) { snapshot("codex:window") } },
+      makeNetworkMonitor: { StubNetwork() }, defaults: makeDefaults(), log: discardLog, publish: { _ in })
+    XCTAssertFalse(single.showsTabs, "one provider needs no tabs")
+  }
+
+  /// Starting runs every provider's poll loop, which fetches at once, and stopping ends each; a credential check
+  /// reaches every provider, so Codex's missing sign-in shows without a fetch.
+  func testLifecycleReachesEveryProvider() async throws {
+    let logged = Box<[String]>([])
+    let model = claudeAndFailingCodex(log: { logged.value.append($0) })
+    await model.refreshCredentialStates()
+    XCTAssertEqual(model.model(for: .codex)?.needsSignIn, true)
+    XCTAssertEqual(model.model(for: .claude)?.needsSignIn, false)
+
+    model.startAll()
+    let scheduled = { (provider: String) in logged.value.contains { $0.hasPrefix("[\(provider)] next attempt in") } }
+    for _ in 0..<500 where !(scheduled("claude") && scheduled("codex")) { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertTrue(scheduled("claude") && scheduled("codex"), "each loop fetches and schedules the next: \(logged.value)")
+    model.stopAll()
+    for provider in ["claude", "codex"] {
+      XCTAssertTrue(logged.value.contains("[\(provider)] poll loop stopped"), "logged: \(logged.value)")
+    }
+  }
+
   /// Dependencies on fixtures of the test's own: a home, a stub session, a resolver on fixture roots and a tool.
   private func dependencies() -> AppDependencies {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("tokenration-dependencies-\(UUID().uuidString)")
@@ -190,6 +241,16 @@ import os
     let dependencies = dependencies()
     let codex = try XCTUnwrap(ProvidersModel.makeProvider(.codex, dependencies: dependencies) as? CodexUsageProvider)
     XCTAssertTrue(codex.binaryResolver === dependencies.codexResolver)
+  }
+
+  /// Codex holds no credentials of its own, since its CLI is signed in or not without TokenRation, so it reports
+  /// neither a fingerprint nor a problem with them.
+  func testCodexReportsNoCredentialsOfItsOwn() async throws {
+    let codex = ProvidersModel.makeProvider(.codex, dependencies: dependencies())
+    let fingerprint = await codex.credentialFingerprint()
+    let problem = await codex.credentialProblem()
+    XCTAssertNil(fingerprint)
+    XCTAssertNil(problem)
   }
 
   /// The app's Grok provider asks the network through the app's session, reads Grok Build's sign-in from the home,

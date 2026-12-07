@@ -150,9 +150,9 @@ public struct MCPServer: Sendable {
       if let error = provider.error { entry["error"] = error }
       // Freshness is per provider: the file is rewritten on any observable change, so its
       // age would overstate how current these numbers are.
-      if let updated = provider.updatedAt {
+      if let updated = provider.updatedAt, let age = provider.readingAge(now: now) {
         entry["updatedAt"] = isoString(updated)
-        entry["ageSeconds"] = Int(provider.readingAge(now: now) ?? 0)
+        entry["ageSeconds"] = Int(age)
       }
       entry["stale"] = provider.isStale(pollIntervalSeconds: state.pollIntervalSeconds, now: now)
       if let until = provider.rateLimitedUntil { entry["rateLimitedUntil"] = isoString(until) }

@@ -117,6 +117,8 @@ final class MCPServerTests: XCTestCase {
     XCTAssertEqual((tool["error"] as? [String: Any])?["message"] as? String, "Unknown tool: set_usage")
     let method = try reply(#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#, from: server(nil))
     XCTAssertEqual((method["error"] as? [String: Any])?["code"] as? Int, -32601)
+    let unnamed = try reply(#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{}}"#, from: server(nil))
+    XCTAssertEqual((unnamed["error"] as? [String: Any])?["message"] as? String, "Unknown tool: ", "a call that names no tool is refused")
   }
 
   func testPingIsAnsweredWithAnEmptyResult() throws {

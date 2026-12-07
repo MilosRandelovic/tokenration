@@ -129,6 +129,15 @@ final class UsageSummaryTests: XCTestCase {
     XCTAssertTrue(line.contains("[⚠ Not signed in]"), "the message alone should fill the warning: \(line)")
   }
 
+  /// An error that arrived without a message, or with an empty one, still says the provider is unavailable.
+  func testErrorWithoutAMessageSaysUnavailable() {
+    let now = Date()
+    for error in [nil, ""] {
+      let line = UsageSummary.text(for: state(status: "error", error: error, ageSeconds: 30, now: now), now: now)
+      XCTAssertTrue(line.contains("[⚠ unavailable]"), "the warning must not be empty: \(line)")
+    }
+  }
+
   func testProviderWithNoReadingSaysSo() {
     let now = Date()
     let provider = ProviderUsage(
