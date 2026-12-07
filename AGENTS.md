@@ -25,6 +25,7 @@ The package is layered as Session Logbook's is: `UsageState`, the shared state f
 - `UsageSnapshot.swift` — value types the UI renders (`DisplayMetric`, `Severity`).
 - `RestoredSnapshot.swift` — rebuilds the last published reading from `usage.json`, so a cold start shows numbers rather than a spinner.
 - `MenuBarLayout.swift` — the menu bar's layout rules: whether pinned metrics name their provider, and where the status item sits on another display. They live apart from `StatusBarController` so the coverage gate measures them.
+- `LogFile.swift` — the diagnostics log's file rules: appending, creating the file, and rotating it past half a megabyte with one `.1` generation kept. `Log` in `TokenRationLive` calls it.
 - `StatusBarController.swift` — one `NSStatusItem` (all pinned metrics composited into one template image) plus a custom `NSPanel` dropdown it positions and dismisses itself.
 - `UsagePanelView.swift` — SwiftUI panel (gauges, pin toggles, loading/rate-limited states, About).
 - `Preferences.swift` — `@Observable`; which metrics are pinned (UserDefaults).
