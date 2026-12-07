@@ -70,11 +70,12 @@ jobs:
     - name: Require signing and notarization secrets
       env:
         MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+        MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         APPLE_ID: ${{ secrets.APPLE_ID }}
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
       run: |
-        for name in MACOS_CERT_P12 APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
+        for name in MACOS_CERT_P12 MACOS_CERT_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
           if [ -z "${!name}" ]; then
             echo "::error::The $name secret is not set. A release is always signed and notarized."
             exit 1
