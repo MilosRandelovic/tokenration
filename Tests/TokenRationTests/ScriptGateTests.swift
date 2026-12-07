@@ -105,7 +105,7 @@ final class ScriptFixtureTests: XCTestCase {
     }
     // Without the kill the run would wait on the fixture until teardown, so this wait is bounded and fails on its own.
     guard XCTWaiter().wait(for: [returned], timeout: 10) == .completed else {
-      XCTFail("ScriptFixture.bash was still waiting 10 seconds after its 1.5 second bound: the kill did not end the run")
+      XCTFail("ScriptFixture.bash was still waiting 10 seconds into a run bounded at 1.5 seconds: the kill did not end the run")
       return
     }
     XCTAssertEqual(outcome.withLock { $0 }, "outlives-its-bound.sh did not exit within 1.5 seconds")
