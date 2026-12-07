@@ -113,11 +113,11 @@ Merging the cask PR touches only the tap, so it cannot re-trigger this workflow 
 
 ```sh
 make lint                       # what CI's format job runs: swift format lint --strict
-make coverage                   # the suite with coverage, failing below its floors (what CI runs)
-make app                        # TokenRation.app (ad-hoc, local)
+make coverage                   # what CI's build-test job runs: the suite with coverage, failing below its floors
+make app                        # what CI's build-test job runs next: TokenRation.app, ad-hoc signed, for local use
 ```
 
-CI runs all three: `make lint` in its `format` job, `make coverage` and then `make app` in its `build-test` job, so none is left to local runs. `make build` builds alone, `make test` runs the suite alone (pinning, reconciliation, backoff, timeouts, freshness, finding codex) without measuring it, and `make format` rewrites the sources `make lint` would refuse. Two commands are run only when Miloš asks for them in the session: `open TokenRation.app`, which launches the built app, and `make release`, which builds the notarized (Developer ID) release and updates the Homebrew cask.
+CI runs every command in the block: `make lint` in its `format` job, `make coverage` and then `make app` in its `build-test` job, so none is left to local runs. `make build` builds alone, `make test` runs the whole suite without measuring it, and `make format` fixes what it can of what `make lint` refuses, the documentation-comment findings being edited by hand. A session runs `open TokenRation.app`, which launches the built app, and `make release`, which builds the notarized (Developer ID) release and updates the Homebrew cask, only when Miloš asks for them in that session.
 
 Formatting is enforced by `swift format` against `.swift-format` (2-space indent, stated explicitly there rather than left to the tool default). Wire types map snake_case JSON via `CodingKeys` rather than snake_case property names, so the `AlwaysUseLowerCamelCase` rule stays on.
 
