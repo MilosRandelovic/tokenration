@@ -9,8 +9,8 @@ import UserNotifications
 /// Everything TokenRation reaches on this Mac, built in one place, and the two ways in: `runApp()` and `runMCP()`.
 ///
 /// Only the launchers import this target, and the test target does not declare it, so with
-/// `--explicit-target-dependency-import-check error` a test that named any of it would not build: the rule "Tests
-/// never reach this Mac's real state" is the compiler's to keep. Nothing here is under test, so it holds only the
+/// `--explicit-target-dependency-import-check error` a test that named any of it would not build; AGENTS.md's rule
+/// "Tests never reach this Mac's real state" states the rest. Nothing here is under test, so it holds only the
 /// real things and how they are joined, never a decision.
 package enum LiveDependencies {
   static let home = FileManager.default.homeDirectoryForCurrentUser
