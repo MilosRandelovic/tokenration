@@ -2,8 +2,9 @@ import Foundation
 import UsageState
 
 /// What the app reaches on this Mac, given to it whole: `TokenRationLive` builds the real ones and a test builds its
-/// own, so nothing in this library names the user's home, preferences, log, published reading, Keychain,
-/// notifications, network, network path or codex itself.
+/// own, so this library builds none of the user's home, preferences, log, published reading, Keychain,
+/// notifications, network, network path or codex itself, though it holds helpers that name real ones, such as
+/// `CodexBinary.Roots.standard(home:)` and `URLSession.makeUncached()`, which `TokenRationLive` calls.
 package struct AppDependencies {
   /// Where the providers look on this Mac: the home that holds each provider's sign-in and Grok's `.grok`, and where
   /// codex and `grok` are installed. Codex's resolver is built from the same value, so the two cannot disagree.

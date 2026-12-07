@@ -9,22 +9,22 @@ import UsageState
 /// TokenRation app writes after each of its own (rate-limit-disciplined) polls. Freshness is
 /// reported rather than chased, so callers can decide whether the reading is good enough.
 ///
-/// The `tokenration-mcp` launcher builds one on the published reading and serves stdin and stdout; a test
+/// `LiveDependencies.runMCP()` builds one on the published reading and serves stdin and stdout; a test
 /// builds one on a reading of its own and calls `reply(to:)`.
-public struct MCPServer: Sendable {
+package struct MCPServer: Sendable {
   /// Reported to clients on `initialize`.
   let version: String
-  /// The reading to report: `UsageStateStore.read()` in the launcher.
+  /// The reading to report: `UsageStateStore.read(from:)` on `LiveDependencies.stateFile` in `LiveDependencies.runMCP()`.
   let readState: @Sendable () -> UsageState?
 
-  public init(version: String, readState: @escaping @Sendable () -> UsageState?) {
+  package init(version: String, readState: @escaping @Sendable () -> UsageState?) {
     self.version = version
     self.readState = readState
   }
 
   /// Answers each request line `readLine` gives until it gives none, writing one reply line per request
   /// that is due one.
-  public func serve(readLine: () -> String?, write: (_ line: String) -> Void) {
+  package func serve(readLine: () -> String?, write: (_ line: String) -> Void) {
     while let line = readLine() { if let reply = reply(to: line) { write(reply) } }
   }
 
@@ -35,7 +35,7 @@ public struct MCPServer: Sendable {
   /// `PATH` as a symlink into the app — so launched that way it would look for an `Info.plist` next to the
   /// symlink and find none. Resolving the link first lands inside `TokenRation.app/Contents/MacOS`, whose
   /// bundle is three levels up.
-  public static func bundledVersion(executable: URL?, fallback: String?) -> String {
+  package static func bundledVersion(executable: URL?, fallback: String?) -> String {
     if let executable = executable?.resolvingSymlinksInPath() {
       let bundleURL = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       if let bundle = Bundle(url: bundleURL), let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {

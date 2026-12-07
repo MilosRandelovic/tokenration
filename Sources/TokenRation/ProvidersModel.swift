@@ -26,12 +26,12 @@ import UsageState
   /// Stand-ins in tests for each of these:
   /// - Parameters:
   ///   - providers: What detection found: `Provider.detectAll(home:codex:)` in the app.
-  ///   - published: The reading each model restores: `UsageStateStore.read()` in the app.
+  ///   - published: The reading each model restores: `UsageStateStore.read(from:)` on `LiveDependencies.stateFile`, given through `AppDependencies.published`, in the app.
   ///   - makeProvider: Builds each provider: `makeProvider(_:dependencies:)` in the app.
   ///   - makeNetworkMonitor: Makes each model's network monitor: a new `SystemNetworkMonitor` in the app.
   ///   - defaults: Holds the models' persisted state: `.standard` in the app.
   ///   - log: Records decisions: the app's log.
-  ///   - publish: Writes the state file the MCP server reads: `UsageStateStore.write(_:)` in the app.
+  ///   - publish: Writes the state file the MCP server reads: `UsageStateStore.write(_:to:)` on `LiveDependencies.stateFile`, given through `AppDependencies.publish`, in the app.
   init(
     providers: [Provider], published: UsageState?, makeProvider: (_ provider: Provider) -> any UsageProviding,
     makeNetworkMonitor: () -> any NetworkMonitoring, defaults: UserDefaults, log: @escaping @Sendable (_ message: String) -> Void,
