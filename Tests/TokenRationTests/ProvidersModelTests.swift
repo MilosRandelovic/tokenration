@@ -214,16 +214,10 @@ import os
     }
   }
 
-  /// Dependencies on fixtures of the test's own: a home, a stub session, a resolver on fixture roots and a tool.
   private func dependencies() -> AppDependencies {
-    let home = FileManager.default.temporaryDirectory.appendingPathComponent("tokenration-dependencies-\(UUID().uuidString)")
-    return AppDependencies(
-      home: home, defaults: makeDefaults(), session: StubURLProtocol.session(answering: StubURLProtocol.respond(500)), log: { _ in },
-      published: nil, publish: { _ in }, makeNetworkMonitor: { StubNetwork() }, notifier: SilentNotifier(), version: "1.0.0",
-      codexResolver: CodexBinary.Resolver(
-        roots: CodexBinary.Roots(
-          applications: home.appendingPathComponent("Applications"), home: home, binDirectories: [home.appendingPathComponent("bin")]),
-        loginShell: home.appendingPathComponent("no-shell"), log: { _ in }), keychainTool: home.appendingPathComponent("security"))
+    makeDependencies(
+      roots: fixtureRoots(
+        under: FileManager.default.temporaryDirectory.appendingPathComponent("tokenration-dependencies-\(UUID().uuidString)")))
   }
 
   /// The app's Claude provider asks the network through the app's session and reads the Keychain through its tool.
@@ -259,8 +253,8 @@ import os
     let dependencies = dependencies()
     let grok = try XCTUnwrap(ProvidersModel.makeProvider(.grok, dependencies: dependencies) as? GrokUsageProvider)
     XCTAssertTrue(grok.session === dependencies.session)
-    XCTAssertEqual(grok.home, dependencies.home)
-    XCTAssertEqual(grok.binDirectories, dependencies.codexResolver.roots.binDirectories)
+    XCTAssertEqual(grok.home, dependencies.roots.home)
+    XCTAssertEqual(grok.binDirectories, dependencies.roots.binDirectories)
   }
 
   /// The session the app asks the network through keeps no HTTP cache.

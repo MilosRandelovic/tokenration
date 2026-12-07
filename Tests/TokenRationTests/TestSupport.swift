@@ -221,3 +221,22 @@ struct SilentNotifier: UpdateNotifying {
   func authorizationStatus() async -> UNAuthorizationStatus { .denied }
   func post(_ request: UNNotificationRequest) async throws {}
 }
+
+/// Search roots entirely inside `root`, so nothing depends on what this Mac has installed.
+func fixtureRoots(under root: URL) -> CodexBinary.Roots {
+  CodexBinary.Roots(
+    applications: root.appendingPathComponent("Applications"), home: root.appendingPathComponent("home"),
+    binDirectories: [root.appendingPathComponent("bin")])
+}
+
+/// Dependencies on fixtures of the test's own: `roots`, a login shell that is `loginShell` or one that does not exist,
+/// fresh defaults, a stub session, a stub network and notifier, and a Keychain tool under the roots' home.
+func makeDependencies(roots: CodexBinary.Roots, loginShell: URL? = nil, log: @escaping @Sendable (String) -> Void = discardLog)
+  -> AppDependencies
+{
+  AppDependencies(
+    roots: roots, loginShell: loginShell ?? roots.home.appendingPathComponent("no-shell"), defaults: makeDefaults(),
+    session: StubURLProtocol.session(answering: StubURLProtocol.respond(500)), log: log, published: nil, publish: { _ in },
+    makeNetworkMonitor: { StubNetwork() }, notifier: SilentNotifier(), version: "1.0.0",
+    keychainTool: roots.home.appendingPathComponent("security"))
+}

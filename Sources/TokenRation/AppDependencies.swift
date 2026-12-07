@@ -5,8 +5,9 @@ import UsageState
 /// own, so nothing in this library names the user's home, preferences, log, published reading, Keychain,
 /// notifications, network, network path or codex itself.
 package struct AppDependencies {
-  /// The account's home: where detection looks for each provider's sign-in, and Grok's provider for `.grok`.
-  let home: URL
+  /// Where the providers look on this Mac: the home that holds each provider's sign-in and Grok's `.grok`, and where
+  /// codex and `grok` are installed. Codex's resolver is built from the same value, so the two cannot disagree.
+  let roots: CodexBinary.Roots
   /// Where every model persists its state.
   let defaults: UserDefaults
   /// The session every client asks the network through.
@@ -23,18 +24,19 @@ package struct AppDependencies {
   let notifier: any UpdateNotifying
   /// The version the app runs, which releases are compared with.
   let version: String?
-  /// Finds codex, shared by detection and every fetch.
+  /// Finds codex, shared by detection and every fetch: built once, here, from `roots`, the login shell given and `log`.
   let codexResolver: CodexBinary.Resolver
   /// The tool the Keychain is read through.
   let keychainTool: URL
 
   package init(
-    home: URL, defaults: UserDefaults, session: URLSession, log: @escaping @Sendable (_ message: String) -> Void, published: UsageState?,
+    roots: CodexBinary.Roots, loginShell: URL, defaults: UserDefaults, session: URLSession,
+    log: @escaping @Sendable (_ message: String) -> Void, published: UsageState?,
     publish: @escaping @Sendable (_ state: UsageState) throws -> Void,
     makeNetworkMonitor: @escaping @MainActor @Sendable () -> any NetworkMonitoring, notifier: any UpdateNotifying, version: String?,
-    codexResolver: CodexBinary.Resolver, keychainTool: URL
+    keychainTool: URL
   ) {
-    self.home = home
+    self.roots = roots
     self.defaults = defaults
     self.session = session
     self.log = log
@@ -43,7 +45,7 @@ package struct AppDependencies {
     self.makeNetworkMonitor = makeNetworkMonitor
     self.notifier = notifier
     self.version = version
-    self.codexResolver = codexResolver
+    codexResolver = CodexBinary.Resolver(roots: roots, loginShell: loginShell, log: log)
     self.keychainTool = keychainTool
   }
 }

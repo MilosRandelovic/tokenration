@@ -51,7 +51,7 @@ package enum CodexBinary {
 
   /// Resolves the binary against one set of roots, and logs what it decides.
   ///
-  /// Detection and every fetch must hold the same instance, the one `TokenRationLive` builds: what the login shell answered at
+  /// Detection and every fetch must hold the same instance, the one `AppDependencies` builds: what the login shell answered at
   /// launch reaches a fetch only through it, since a fetch never asks the shell itself. Its configuration
   /// is fixed when it is built. Its state sits behind locks rather than in an actor because launch
   /// detection's search reads it synchronously on a dispatch thread; AGENTS.md records that departure.

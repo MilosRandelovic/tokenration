@@ -16,7 +16,7 @@ import UsageState
     // codex, which may ask the login shell, runs in the background. Its Codex provider holds the dependencies'
     // resolver, as the ones polling uses do, so what the shell answers reaches a fetch.
     providers = ProvidersModel(
-      providers: Provider.detectAll(home: dependencies.home, codex: CodexUsageProvider(binaryResolver: dependencies.codexResolver)),
+      providers: Provider.detectAll(home: dependencies.roots.home, codex: CodexUsageProvider(binaryResolver: dependencies.codexResolver)),
       published: dependencies.published, makeProvider: { ProvidersModel.makeProvider($0, dependencies: dependencies) },
       makeNetworkMonitor: dependencies.makeNetworkMonitor, defaults: dependencies.defaults, log: dependencies.log,
       publish: dependencies.publish)

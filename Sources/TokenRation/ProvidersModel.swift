@@ -100,7 +100,7 @@ import UsageState
 
   /// The app's providers, on what `dependencies` reaches: Claude's on its session and the Keychain through its tool,
   /// Codex's on its resolver, the one detection used, so a path only the login shell found reaches a fetch, and
-  /// Grok's on its session, the `.grok` in its home, and its resolver's bin directories, where Homebrew links `grok`.
+  /// Grok's on its session, the `.grok` in its roots' home, and its roots' bin directories, where Homebrew links `grok`.
   nonisolated static func makeProvider(_ provider: Provider, dependencies: AppDependencies) -> any UsageProviding {
     switch provider {
     case .claude:
@@ -109,7 +109,7 @@ import UsageState
     case .codex: CodexUsageProvider(binaryResolver: dependencies.codexResolver)
     case .grok:
       GrokUsageProvider(
-        home: dependencies.home, session: dependencies.session, binDirectories: dependencies.codexResolver.roots.binDirectories,
+        home: dependencies.roots.home, session: dependencies.session, binDirectories: dependencies.roots.binDirectories,
         log: dependencies.log)
     }
   }

@@ -20,22 +20,16 @@ package enum LiveDependencies {
 
   static var version: String? { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String }
 
-  /// The app's one resolver, shared by detection and every fetch: this Mac's locations, the user's own login shell
-  /// and the app's log.
-  static let codexResolver = CodexBinary.Resolver(
-    roots: .standard(home: home), loginShell: CodexBinary.userLoginShell(environment: ProcessInfo.processInfo.environment),
-    log: { Log.write($0) })
-
   /// The app's one session, which keeps no HTTP cache.
   static let session = URLSession.makeUncached()
 
   @MainActor package static func runApp() {
     Application.run(
       dependencies: AppDependencies(
-        home: home, defaults: .standard, session: session, log: { Log.write($0) }, published: UsageStateStore.read(from: stateFile),
+        roots: .standard(home: home), loginShell: CodexBinary.userLoginShell(environment: ProcessInfo.processInfo.environment),
+        defaults: .standard, session: session, log: { Log.write($0) }, published: UsageStateStore.read(from: stateFile),
         publish: { try UsageStateStore.write($0, to: stateFile) }, makeNetworkMonitor: { SystemNetworkMonitor() },
-        notifier: SystemUpdateNotifier(), version: version, codexResolver: codexResolver,
-        keychainTool: URL(fileURLWithPath: "/usr/bin/security")))
+        notifier: SystemUpdateNotifier(), version: version, keychainTool: URL(fileURLWithPath: "/usr/bin/security")))
   }
 
   package static func runMCP() {
