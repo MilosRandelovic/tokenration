@@ -91,7 +91,7 @@ import os
   /// Only a satisfied path is online: an unsatisfied one, or one that needs a connection made first, is offline.
   func testOnlyASatisfiedPathIsOnline() {
     let cases: [(status: NWPath.Status, offline: Bool)] = [(.satisfied, false), (.unsatisfied, true), (.requiresConnection, true)]
-    for testCase in cases { XCTAssertEqual(SystemNetworkMonitor.isOffline(testCase.status), testCase.offline, "\(testCase.status)") }
+    for testCase in cases { XCTAssertEqual(NetworkStatus.isOffline(testCase.status), testCase.offline, "\(testCase.status)") }
   }
 }
 
@@ -505,6 +505,17 @@ import os
       let wait = await model.refresh(trigger: "test")
       XCTAssertGreaterThanOrEqual(wait, retryAfter, "never retry before the server's Retry-After")
     }
+  }
+
+  /// A 429 that names no wait holds off for the local floor, and the log says the server named none.
+  func testRateLimitWithoutRetryAfterHoldsForTheFloor() async {
+    let logged = Box<[String]>([])
+    let provider = StubProvider(provider: .codex) { throw UsageError.rateLimited(retryAfter: nil) }
+    let model = UsageModel(
+      provider: provider, defaults: makeDefaults(), restoring: nil, network: StubNetwork(), log: { logged.value.append($0) })
+    let wait = await model.refresh(trigger: "test")
+    XCTAssertGreaterThan(wait, 10 * 60, "no Retry-After still holds for the local floor")
+    XCTAssertTrue(logged.value.contains { $0.contains("HTTP 429 (retry-after none") }, "logged: \(logged.value)")
   }
 
   func testRateLimitUsesLocalFloorWhenServerAsksForLess() async {

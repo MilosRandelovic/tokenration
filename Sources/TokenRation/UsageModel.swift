@@ -370,27 +370,17 @@ import UsageState
   private func jittered(_ interval: TimeInterval) -> TimeInterval { interval * Double.random(in: 0.9...1.1) }
 }
 
-/// Where a model learns whether this Mac is offline: `SystemNetworkMonitor` in the app, a stand-in in tests.
-@MainActor protocol NetworkMonitoring {
+/// Where a model learns whether this Mac is offline: `TokenRationLive`'s `SystemNetworkMonitor` in the app, a
+/// stand-in in tests.
+@MainActor package protocol NetworkMonitoring {
   /// Starts reporting whether the Mac is offline, on the main actor: once when reporting starts, then whenever
   /// the network path changes, which can report the same state again.
   func start(reporting update: @escaping @MainActor (_ offline: Bool) async -> Void)
 }
 
-/// This Mac's network path, from an `NWPathMonitor` of its own.
-@MainActor final class SystemNetworkMonitor: NetworkMonitoring {
-  private let monitor = NWPathMonitor()
-
-  /// Whether a path of `status` leaves this Mac offline: any path but a satisfied one. Nonisolated, so the
-  /// monitor's queue can call it, and a test can check the rule without starting a monitor.
-  nonisolated static func isOffline(_ status: NWPath.Status) -> Bool { status != .satisfied }
-
-  func start(reporting update: @escaping @MainActor (_ offline: Bool) async -> Void) {
-    // The monitor reports on its own queue; the model's state lives on the main actor.
-    monitor.pathUpdateHandler = { path in
-      let offline = SystemNetworkMonitor.isOffline(path.status)
-      Task { @MainActor in await update(offline) }
-    }
-    monitor.start(queue: DispatchQueue.global(qos: .utility))
-  }
+/// Whether a network path leaves this Mac offline, the rule `TokenRationLive`'s monitor applies to each path it is
+/// given, here so a test can check it without a monitor.
+package enum NetworkStatus {
+  /// Any path but a satisfied one.
+  package static func isOffline(_ status: NWPath.Status) -> Bool { status != .satisfied }
 }

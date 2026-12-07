@@ -114,4 +114,24 @@ final class CodexWindowTests: XCTestCase {
     XCTAssertEqual(result.map(\.title), ["Usage limit"])
     XCTAssertEqual(result.map(\.symbolName), [MetricKind.window.symbolName], "an unknown window is the long one")
   }
+
+  /// A window with no stated duration sorts after a timed one, whichever slot either arrives in.
+  func testWindowWithoutADurationSortsLast() throws {
+    for limits in [
+      #""primary":{"usedPercent":5},"secondary":{"usedPercent":12,"windowDurationMins":300}"#,
+      #""primary":{"usedPercent":12,"windowDurationMins":300},"secondary":{"usedPercent":5}"#,
+    ] { XCTAssertEqual(try metrics(payload(limits)).map(\.title), ["Session (5-hour)", "Usage limit"], limits) }
+  }
+
+  /// Per-model limits follow the main ones in id order, each named by its own name or else its id. The "codex"
+  /// entry repeats the main limits and a bucket without a window has nothing to show, so neither gets a row.
+  func testPerModelLimitsAreNamedAndOrdered() throws {
+    let json = #"""
+      {"id":2,"result":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":10}},"zeta":{"limitName":"Zeta model","primary":{"usedPercent":60}},"alpha":{"primary":{"usedPercent":90}},"empty":{}}}}
+      """#
+    let result = try metrics(json)
+    XCTAssertEqual(result.map(\.id), ["codex:model:alpha", "codex:model:zeta"])
+    XCTAssertEqual(result.map(\.title), ["alpha", "Zeta model"])
+    XCTAssertEqual(result.map(\.severity), [.critical, .warning])
+  }
 }

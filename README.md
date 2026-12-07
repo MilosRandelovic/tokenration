@@ -50,6 +50,7 @@ macOS 14+, Swift 6 (Xcode 16+):
 ```sh
 make build                      # compile
 make test                       # run the test suite
+make coverage                   # run it with coverage, failing below its floors
 make format                     # format the sources (CI fails on unformatted code)
 make app                        # TokenRation.app, ad-hoc signed (local use)
 make release                    # distributable build; notarized with a Developer ID cert
@@ -70,8 +71,11 @@ Launch the built app with `open TokenRation.app`, or copy it to `/Applications` 
 ## Architecture
 
 ```
+Sources/TokenRationLauncher/         the launcher: starts the TokenRation library
 Sources/TokenRation/
-├── Main.swift · AppDelegate.swift   entry point; wires providers + prefs + status bar
+├── Application.swift                starts the menu-bar app
+├── AppDependencies.swift            what the app reaches on this Mac, given to it whole
+├── AppDelegate.swift                builds providers + prefs + status bar from them
 ├── Provider.swift                   the providers: detection, and each kind of metric's icon
 ├── ProvidersModel.swift             one UsageModel per provider shown; tab selection
 ├── UsageModel.swift                 polling loop + state (per-provider, persisted backoff)
@@ -82,16 +86,19 @@ Sources/TokenRation/
 ├── RPCExchange.swift                one JSON-RPC exchange with a CLI over stdio
 ├── UsageProviding.swift             the provider protocol and UsageError
 ├── KeychainToken.swift              reads the Claude token via /usr/bin/security
+├── LogFile.swift                    the diagnostics log's file and rotation rules
 ├── Preferences.swift                which metrics are pinned
+├── MenuBarLayout.swift              the menu bar's naming and placement rules
 ├── StatusBarController.swift        menu-bar item + the custom dropdown panel
 ├── UsagePanelView.swift             SwiftUI panel: tabs, meters, pins, states, About
 ├── UpdateChecker.swift              the GitHub release check
-├── Log.swift                        the diagnostics log
 ├── RestoredSnapshot.swift           the last published reading, shown at a cold start
 └── UsageSnapshot.swift              value types the UI renders
 
 Sources/UsageState/                  shared state file format (app writes, MCP server reads)
 Sources/TokenRationMCP/              the bundled stdio MCP server
+Sources/TokenRationMCPLauncher/      its launcher
+Sources/TokenRationLive/             builds the real dependencies, the log included, and starts either
 ```
 
 ## Releasing

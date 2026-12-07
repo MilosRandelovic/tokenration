@@ -94,13 +94,9 @@ public extension ProviderUsage {
   }
 }
 
-/// Reads and writes the state file at
-/// `~/Library/Application Support/TokenRation/usage.json`.
+/// Reads and writes the state file: `~/Library/Application Support/TokenRation/usage.json` in the app, which
+/// `TokenRationLive` names, and a file of a test's own in tests.
 public enum UsageStateStore {
-  public static var fileURL: URL {
-    FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/TokenRation/usage.json")
-  }
-
   public static func makeEncoder() -> JSONEncoder {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
@@ -115,16 +111,15 @@ public enum UsageStateStore {
   }
 
   /// Write atomically, so a reader never sees a half-written file.
-  public static func write(_ state: UsageState) throws {
-    let url = fileURL
+  public static func write(_ state: UsageState, to url: URL) throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let data = try makeEncoder().encode(state)
     try data.write(to: url, options: .atomic)
   }
 
   /// Returns nil when the app has never run (or the file is unreadable/incompatible).
-  public static func read() -> UsageState? {
-    guard let data = try? Data(contentsOf: fileURL) else { return nil }
+  public static func read(from url: URL) -> UsageState? {
+    guard let data = try? Data(contentsOf: url) else { return nil }
     return try? makeDecoder().decode(UsageState.self, from: data)
   }
 }

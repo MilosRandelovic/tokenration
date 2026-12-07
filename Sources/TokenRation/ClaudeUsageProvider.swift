@@ -12,7 +12,7 @@ protocol ClaudeCredentials: Sendable {
 /// Claude Code's credential in the login Keychain, read through `tool`.
 struct KeychainCredentials: ClaudeCredentials {
   let service: String
-  /// What reads the Keychain: `KeychainToken.securityTool` in the app, a fixture in tests.
+  /// What reads the Keychain: `/usr/bin/security` in the app, a fixture in tests.
   let tool: URL
   /// Where a failed read is recorded: the app's log in the app. A failure is logged once, until a read
   /// succeeds or fails differently, since credentials are read on every attempt and every panel open.
@@ -47,7 +47,7 @@ struct KeychainCredentials: ClaudeCredentials {
 struct ClaudeUsageProvider: UsageProviding {
   let provider = Provider.claude
   var endpoint = URL(string: "https://api.anthropic.com/api/oauth/usage")!
-  /// Asks the endpoint: `URLSession.uncached` in the app, a stub in tests.
+  /// Asks the endpoint: the session `LiveDependencies` makes in the app, a stub in tests.
   let session: URLSession
   /// Where the token comes from: `KeychainCredentials` in the app, a fixture in tests.
   let credentials: any ClaudeCredentials
