@@ -319,9 +319,11 @@ final class CodexBinaryTests: XCTestCase {
   /// login profile (which files, `loginShellLookup` says), and a split argument would run only its first
   /// word.
   func testLoginShellIsAskedAsALoginShell() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let fixture = try makeMarkerShell(under: root)
-    XCTAssertEqual(CodexBinary.loginShellLookup(shell: fixture.shell, deadline: 5, log: { _ in }), fixture.answer)
+    XCTAssertEqual(
+      CodexBinary.loginShellLookup(shell: fixture.shell, deadline: 5, outputDirectory: lookupOutput, log: { _ in }), fixture.answer)
     XCTAssertEqual(try String(contentsOf: fixture.marker, encoding: .utf8), "[-lc][\(CodexBinary.loginShellCommand)]")
   }
 
@@ -335,6 +337,7 @@ final class CodexBinaryTests: XCTestCase {
   /// tests run the command too: through a login zsh and a login bash on fixture profiles, and through `sh`
   /// with an `EXIT` trap that prints.
   func testCommandFindsCodexOnThePathAProfileSets() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let profileBin = root.appendingPathComponent("profile bin")
     try FileManager.default.createDirectory(at: profileBin, withIntermediateDirectories: true)
@@ -344,12 +347,15 @@ final class CodexBinaryTests: XCTestCase {
         "profile-shell-\(UUID().uuidString)", under: root,
         script: "#!/bin/sh\nprintf 'Welcome back'\nexec \(testCase.shell) \"PATH='\(profileBin.path)'; $2\"\n")
       let codex = try makeExecutable("profile bin/codex", under: root)
-      XCTAssertEqual(CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 5, log: { _ in }), codex, testCase.name)
+      XCTAssertEqual(
+        CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { _ in }), codex,
+        testCase.name)
 
       try FileManager.default.removeItem(atPath: codex)
       let logged = Box<[String]>([])
       XCTAssertNil(
-        CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 5, log: { logged.value.append($0) }), testCase.name)
+        CodexBinary.loginShellLookup(
+          shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }), testCase.name)
       XCTAssertEqual(logged.value.count, 1, "\(testCase.name): \(logged.value)")
       XCTAssertTrue(logged.value.first?.contains("found no codex on its PATH") == true, "\(testCase.name): \(logged.value)")
     }
@@ -358,13 +364,16 @@ final class CodexBinaryTests: XCTestCase {
   /// A shell that prints as it exits, as an `EXIT` trap in a profile does, cannot land that output on a
   /// miss: the command ends its own answer line, so the miss is still logged as one.
   func testOutputAtExitDoesNotLandOnAMiss() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let emptyBin = root.appendingPathComponent("empty-bin")
     try FileManager.default.createDirectory(at: emptyBin, withIntermediateDirectories: true)
     let shell = try makeExecutable(
       "trapping-shell", under: root, script: "#!/bin/sh\nPATH='\(emptyBin.path)'\ntrap 'echo bye' EXIT\neval \"$2\"\n")
     let logged = Box<[String]>([])
-    XCTAssertNil(CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 5, log: { logged.value.append($0) }))
+    XCTAssertNil(
+      CodexBinary.loginShellLookup(
+        shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }))
     XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
     XCTAssertTrue(logged.value.first?.contains("found no codex on its PATH") == true, "logged: \(logged.value)")
   }
@@ -405,6 +414,7 @@ final class CodexBinaryTests: XCTestCase {
   /// A profile that never finishes is given up on and the shell terminated: the first Codex fetch waits for
   /// the search, so an unbounded wait would leave that reading waiting forever.
   func testLoginShellThatNeverAnswersIsAbandoned() throws {
+    let lookupOutput = try makeRoot()
     let fixture = try HangingFixture()
     addTeardownBlock {
       fixture.killSurvivors()
@@ -414,7 +424,8 @@ final class CodexBinaryTests: XCTestCase {
     let found = Box<String?>("not returned")
     XCTAssertTrue(
       returns(within: 3) {
-        found.value = CodexBinary.loginShellLookup(shell: fixture.url, deadline: 0.5, log: { logged.value.append($0) })
+        found.value = CodexBinary.loginShellLookup(
+          shell: fixture.url, deadline: 0.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       }, "a shell that never answers must be given up on, not waited out")
     XCTAssertNil(found.value)
     XCTAssertEqual(fixture.liveProcessCount(), 0, "the abandoned shell must be terminated and reaped")
@@ -423,6 +434,7 @@ final class CodexBinaryTests: XCTestCase {
 
   /// A shell whose profile ignores SIGTERM is killed: the deadline has to hold even then.
   func testShellThatIgnoresTerminationIsKilled() throws {
+    let lookupOutput = try makeRoot()
     let fixture = try HangingFixture(ignoringTermination: true)
     addTeardownBlock {
       fixture.killSurvivors()
@@ -432,7 +444,8 @@ final class CodexBinaryTests: XCTestCase {
     let found = Box<String?>("not returned")
     XCTAssertTrue(
       returns(within: 3.5) {
-        found.value = CodexBinary.loginShellLookup(shell: fixture.url, deadline: 0.5, log: { logged.value.append($0) })
+        found.value = CodexBinary.loginShellLookup(
+          shell: fixture.url, deadline: 0.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       }, "the deadline plus a termination grace per signal, with slack")
     XCTAssertNil(found.value)
     XCTAssertEqual(fixture.liveProcessCount(), 0, "a shell that ignores SIGTERM must still be killed and reaped")
@@ -443,6 +456,7 @@ final class CodexBinaryTests: XCTestCase {
   /// deadline's SIGTERM. The SIGKILL that follows goes to the whole group, or that command would be left
   /// running with no owner.
   func testCommandOfAShellThatIgnoresTerminationIsKilledWithIt() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let ready = root.appendingPathComponent("command-ready")
     let command = try HangingFixture(ignoringTermination: true, prelude: "touch '\(ready.path)'\n")
@@ -454,7 +468,8 @@ final class CodexBinaryTests: XCTestCase {
     let logged = Box<[String]>([])
     XCTAssertTrue(
       returns(within: 5) {
-        _ = CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 1.5, log: { logged.value.append($0) })
+        _ = CodexBinary.loginShellLookup(
+          shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running with its trap set")
     XCTAssertEqual(command.waitForExit(), 0, "the command the shell was stuck in must be killed with it")
@@ -464,6 +479,7 @@ final class CodexBinaryTests: XCTestCase {
   /// A profile that hangs is usually stuck in a command it ran. Signalling the shell alone would leave that
   /// command running after the lookup gives up, so the shell's whole process group is signalled.
   func testHungProfileCommandIsEndedWithTheShell() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let ready = root.appendingPathComponent("command-ready")
     let command = try HangingFixture(prelude: "touch '\(ready.path)'\n")
@@ -475,7 +491,8 @@ final class CodexBinaryTests: XCTestCase {
     let logged = Box<[String]>([])
     XCTAssertTrue(
       returns(within: 4) {
-        _ = CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 1.5, log: { logged.value.append($0) })
+        _ = CodexBinary.loginShellLookup(
+          shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running, or its end proves nothing")
     XCTAssertEqual(command.waitForExit(), 0, "the command the profile was stuck in must end with the shell")
@@ -516,6 +533,7 @@ final class CodexBinaryTests: XCTestCase {
   /// waiting on whatever stdin TokenRation has. The test holds its own stdin open on a pipe during the
   /// lookup, so the result does not depend on how the test runner was started.
   func testProfileReadingStandardInputIsStillAnswered() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let answer = try makeExecutable("codex", under: root)
     let shell = try makeExecutable("reading-shell", under: root, script: "#!/bin/sh\nread line\necho '__codex=\(answer)'\n")
@@ -528,14 +546,17 @@ final class CodexBinaryTests: XCTestCase {
     }
     let found = Box<String?>(nil)
     XCTAssertTrue(
-      returns(within: 4) { found.value = CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 2, log: { _ in }) },
-      "the lookup must return")
+      returns(within: 4) {
+        found.value = CodexBinary.loginShellLookup(
+          shell: URL(fileURLWithPath: shell), deadline: 2, outputDirectory: lookupOutput, log: { _ in })
+      }, "the lookup must return")
     XCTAssertEqual(found.value, answer, "a profile that reads stdin must get end-of-file, not wait for the deadline")
   }
 
   /// A command that ignores SIGTERM outlives a shell that exits on it; once the grace has passed with the
   /// group still alive, the group is killed, so nothing the lookup started is left running without an owner.
   func testCommandThatIgnoresTerminationIsKilledWithTheGroup() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let ready = root.appendingPathComponent("command-ready")
     let command = try HangingFixture(ignoringTermination: true, prelude: "touch '\(ready.path)'\n")
@@ -547,7 +568,8 @@ final class CodexBinaryTests: XCTestCase {
     let logged = Box<[String]>([])
     XCTAssertTrue(
       returns(within: 5) {
-        _ = CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 1.5, log: { logged.value.append($0) })
+        _ = CodexBinary.loginShellLookup(
+          shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running with its trap set")
     XCTAssertEqual(command.waitForExit(), 0, "a command that ignored SIGTERM must still end with the group")
@@ -557,6 +579,7 @@ final class CodexBinaryTests: XCTestCase {
   /// A command that stops on SIGTERM, though not at once, is on its way out rather than ignoring it: the
   /// group check waits up to a grace for it, so the command is left to finish and the log says terminated.
   func testCommandSlowToStopIsNotTakenForOneThatIgnoredTermination() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let ready = root.appendingPathComponent("command-ready")
     let command = try HangingFixture(prelude: "trap 'sleep 0.3; exit 0' TERM\ntouch '\(ready.path)'\n")
@@ -568,7 +591,8 @@ final class CodexBinaryTests: XCTestCase {
     let logged = Box<[String]>([])
     XCTAssertTrue(
       returns(within: 5) {
-        _ = CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 1.5, log: { logged.value.append($0) })
+        _ = CodexBinary.loginShellLookup(
+          shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running with its trap set")
     XCTAssertEqual(command.waitForExit(), 0)
@@ -595,6 +619,7 @@ final class CodexBinaryTests: XCTestCase {
   /// lookup finds a codex a `.zprofile` puts on `PATH` and not one only `.zshrc` does. It runs a real zsh on
   /// a fixture `ZDOTDIR` whose files set `PATH` outright, so nothing installed on this Mac can answer.
   func testLoginZshFindsCodexOnTheProfilePathOnly() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let zdotdir = root.appendingPathComponent("zdotdir")
     try FileManager.default.createDirectory(at: zdotdir, withIntermediateDirectories: true)
@@ -611,11 +636,15 @@ final class CodexBinaryTests: XCTestCase {
       to: zdotdir.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
 
     try "PATH='\(root.appendingPathComponent("profile-bin").path)'\n".write(to: profile, atomically: true, encoding: .utf8)
-    XCTAssertEqual(CodexBinary.loginShellLookup(shell: shell, deadline: 5, log: { _ in }), codex, "found on the PATH .zprofile sets")
+    XCTAssertEqual(
+      CodexBinary.loginShellLookup(shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { _ in }), codex,
+      "found on the PATH .zprofile sets")
 
     try "PATH='\(root.appendingPathComponent("empty-bin").path)'\n".write(to: profile, atomically: true, encoding: .utf8)
     let logged = Box<[String]>([])
-    XCTAssertNil(CodexBinary.loginShellLookup(shell: shell, deadline: 5, log: { logged.value.append($0) }), "never the PATH .zshrc sets")
+    XCTAssertNil(
+      CodexBinary.loginShellLookup(shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }),
+      "never the PATH .zshrc sets")
     XCTAssertTrue(logged.value.first?.contains("found no codex on its PATH") == true, "logged: \(logged.value)")
   }
 
@@ -623,6 +652,7 @@ final class CodexBinaryTests: XCTestCase {
   /// codex a `.bash_profile` puts on `PATH` and not one only `.bashrc` does. It runs a real bash on a fixture
   /// `HOME` whose files set `PATH` outright, after `/etc/profile`.
   func testLoginBashFindsCodexOnTheProfilePathOnly() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let home = root.appendingPathComponent("bash-home")
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -635,11 +665,15 @@ final class CodexBinaryTests: XCTestCase {
       fileURLWithPath: try makeExecutable("fixture-bash", under: root, script: "#!/bin/sh\nHOME='\(home.path)' exec /bin/bash \"$@\"\n"))
 
     try "PATH='\(root.appendingPathComponent("profile-bin").path)'\n".write(to: profile, atomically: true, encoding: .utf8)
-    XCTAssertEqual(CodexBinary.loginShellLookup(shell: shell, deadline: 5, log: { _ in }), codex, "found on the PATH .bash_profile sets")
+    XCTAssertEqual(
+      CodexBinary.loginShellLookup(shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { _ in }), codex,
+      "found on the PATH .bash_profile sets")
 
     try "PATH='\(root.appendingPathComponent("empty-bin").path)'\n".write(to: profile, atomically: true, encoding: .utf8)
     let logged = Box<[String]>([])
-    XCTAssertNil(CodexBinary.loginShellLookup(shell: shell, deadline: 5, log: { logged.value.append($0) }), "never the PATH .bashrc sets")
+    XCTAssertNil(
+      CodexBinary.loginShellLookup(shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }),
+      "never the PATH .bashrc sets")
     XCTAssertTrue(logged.value.first?.contains("found no codex on its PATH") == true, "logged: \(logged.value)")
   }
 
@@ -647,6 +681,7 @@ final class CodexBinaryTests: XCTestCase {
   /// comes back empty and the log says the shell exited; README tells tcsh and csh users that only the
   /// other locations are searched.
   func testTcshAndCshCannotBeAsked() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     for shellPath in ["/bin/tcsh", "/bin/csh"] {
       let shell = try makeExecutable(
@@ -654,7 +689,8 @@ final class CodexBinaryTests: XCTestCase {
         script: "#!/bin/sh\nHOME='\(root.path)' exec \(shellPath) \"$@\"\n")
       let logged = Box<[String]>([])
       XCTAssertNil(
-        CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 5, log: { logged.value.append($0) }), shellPath)
+        CodexBinary.loginShellLookup(
+          shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }), shellPath)
       XCTAssertEqual(logged.value, ["[codex] login shell \(shell) exited with status 1"], shellPath)
     }
   }
@@ -662,6 +698,7 @@ final class CodexBinaryTests: XCTestCase {
   /// A background process the profile starts inherits the shell's output and keeps it open after the
   /// shell exits. Waiting for end-of-file would wait on that process instead of the shell.
   func testBackgroundProcessDoesNotHoldTheLookupOpen() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let holder = try HangingFixture()
     addTeardownBlock {
@@ -672,8 +709,10 @@ final class CodexBinaryTests: XCTestCase {
     let shell = try makeExecutable("forking-shell", under: root, script: "#!/bin/sh\n'\(holder.url.path)' &\necho '__codex=\(answer)'\n")
     let found = Box<String?>(nil)
     XCTAssertTrue(
-      returns(within: 2) { found.value = CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 4, log: { _ in }) },
-      "the lookup must return when the shell exits, not when its output closes")
+      returns(within: 2) {
+        found.value = CodexBinary.loginShellLookup(
+          shell: URL(fileURLWithPath: shell), deadline: 4, outputDirectory: lookupOutput, log: { _ in })
+      }, "the lookup must return when the shell exits, not when its output closes")
     XCTAssertGreaterThan(
       holder.liveProcessCount(), 0, "the holder must still hold the output when the lookup returns, or this proves nothing")
     XCTAssertEqual(found.value, answer)
@@ -682,20 +721,24 @@ final class CodexBinaryTests: XCTestCase {
   /// The shell's stderr goes nowhere rather than to a pipe nobody reads, where a profile that writes
   /// more than a pipe buffer would block until the deadline.
   func testProfileWritingAPipeBufferToStandardErrorIsStillAnswered() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let answer = try makeExecutable("codex", under: root)
     let shell = try makeExecutable(
       "noisy-shell", under: root, script: "#!/bin/sh\nhead -c 262144 /dev/zero >&2\necho '__codex=\(answer)'\n")
     let found = Box<String?>(nil)
     XCTAssertTrue(
-      returns(within: 2) { found.value = CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 4, log: { _ in }) },
-      "a profile's stderr must never hold the lookup up")
+      returns(within: 2) {
+        found.value = CodexBinary.loginShellLookup(
+          shell: URL(fileURLWithPath: shell), deadline: 4, outputDirectory: lookupOutput, log: { _ in })
+      }, "a profile's stderr must never hold the lookup up")
     XCTAssertEqual(found.value, answer)
   }
 
   /// Every way the lookup can come back empty is logged, so a Codex tab with no codex, which then says
   /// "Couldn't find or start the Codex CLI.", has a reason in the log.
   func testEachEmptyOutcomeIsLogged() throws {
+    let lookupOutput = try makeRoot()
     let root = try makeRoot()
     let answer = try makeExecutable("codex", under: root)
     let notExecutable = root.appendingPathComponent("not-executable").path
@@ -718,7 +761,9 @@ final class CodexBinaryTests: XCTestCase {
         try testCase.script.map { URL(fileURLWithPath: try makeExecutable("shell-\(UUID().uuidString)", under: root, script: $0)) }
         ?? root.appendingPathComponent("no-such-shell")
       let logged = Box<[String]>([])
-      XCTAssertNil(CodexBinary.loginShellLookup(shell: shell, deadline: 5, log: { logged.value.append($0) }), testCase.name)
+      XCTAssertNil(
+        CodexBinary.loginShellLookup(shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }),
+        testCase.name)
       XCTAssertEqual(logged.value.count, 1, testCase.name)
       XCTAssertTrue(logged.value.first?.contains(testCase.logged) == true, "\(testCase.name): \(logged.value)")
     }

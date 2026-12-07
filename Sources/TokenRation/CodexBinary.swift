@@ -131,7 +131,8 @@ package enum CodexBinary {
         CodexBinary.search(
           in: roots,
           fallback: { [self] in
-            let answer = CodexBinary.loginShellLookup(shell: loginShell, deadline: shellDeadline, log: log)
+            let answer = CodexBinary.loginShellLookup(
+              shell: loginShell, deadline: shellDeadline, outputDirectory: FileManager.default.temporaryDirectory, log: log)
             if let answer { shellAnswer.withLock { $0 = answer } }
             return answer
           })
@@ -258,11 +259,9 @@ package enum CodexBinary {
   /// before the command, the answer is the last prefixed line, even if one of them prints a prefixed line
   /// too. Every way the lookup comes back empty is logged.
   ///
-  /// `outputDirectory` holds that file: the temporary directory in the app, and a test's own directory where
-  /// a test counts what is left there, since parallel test runs share the temporary directory.
-  static func loginShellLookup(
-    shell: URL, deadline: TimeInterval, outputDirectory: URL = FileManager.default.temporaryDirectory, log: (_ message: String) -> Void
-  ) -> String? {
+  /// `outputDirectory` holds that file: the temporary directory, which the resolver passes, in the app, and a
+  /// directory of the test's own in every test, since parallel test runs share the temporary directory.
+  static func loginShellLookup(shell: URL, deadline: TimeInterval, outputDirectory: URL, log: (_ message: String) -> Void) -> String? {
     let process = Process()
     process.executableURL = shell
     process.arguments = ["-lc", loginShellCommand]
