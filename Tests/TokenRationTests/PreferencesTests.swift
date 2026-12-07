@@ -36,7 +36,7 @@ import os
   }
 
   /// A pin toggles on and off and the change is kept and announced, but the last pin stays: the menu bar never goes
-  /// empty.
+  /// empty. A refused toggle of the last pin is still announced, so the count includes it.
   func testToggleKeepsTheLastPin() {
     let defaults = makeDefaults()
     let prefs = Preferences(available: [.codex], defaults: defaults, log: discardLog)

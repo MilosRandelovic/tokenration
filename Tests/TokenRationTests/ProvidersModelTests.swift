@@ -208,6 +208,7 @@ import os
     let scheduled = { (provider: String) in logged.value.contains { $0.hasPrefix("[\(provider)] next attempt in") } }
     for _ in 0..<500 where !(scheduled("claude") && scheduled("codex")) { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertTrue(scheduled("claude") && scheduled("codex"), "each loop fetches and schedules the next: \(logged.value)")
+    XCTAssertNotNil(model.metric(id: "claude:fetched"), "Claude's loop fetched at once")
     model.stopAll()
     for provider in ["claude", "codex"] {
       XCTAssertTrue(logged.value.contains("[\(provider)] poll loop stopped"), "logged: \(logged.value)")
