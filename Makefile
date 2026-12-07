@@ -17,7 +17,7 @@ build:
 test:
 	swift test --parallel --explicit-target-dependency-import-check error
 
-# Run the test suite with coverage and report it per library and file
+# Run the test suite and enforce the coverage thresholds (what CI runs)
 coverage:
 	./scripts/coverage.sh
 
@@ -52,7 +52,7 @@ help:
 	@echo "Available targets:"
 	@echo "  build    - Build the application"
 	@echo "  test     - Run the test suite"
-	@echo "  coverage - Run the test suite and report coverage"
+	@echo "  coverage - Run tests and enforce coverage thresholds"
 	@echo "  format   - Format the sources in place"
 	@echo "  lint     - Check formatting and lint rules (what CI runs)"
 	@echo "  icon     - Regenerate the app icon"

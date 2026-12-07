@@ -50,7 +50,7 @@ macOS 14+, Swift 6 (Xcode 16+):
 ```sh
 make build                      # compile
 make test                       # run the test suite
-make coverage                   # run it with coverage, reported per library and file
+make coverage                   # run it with coverage, failing below its floors
 make format                     # format the sources (CI fails on unformatted code)
 make app                        # TokenRation.app, ad-hoc signed (local use)
 make release                    # distributable build; notarized with a Developer ID cert

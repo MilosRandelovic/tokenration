@@ -1,33 +1,50 @@
 #!/usr/bin/env bash
-# Runs the suite with coverage and reports it per library, file by file. It reports only: the floors CI
-# will enforce are set once these numbers have been seen.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+script_directory="$(cd "$(dirname "$0")" && pwd)"
+repository_root="$(dirname "$script_directory")"
+cd "$repository_root"
 
 swift test --parallel --enable-code-coverage --explicit-target-dependency-import-check error
 
 coverage_json="$(swift test --show-codecov-path)"
-build_directory="$(dirname "$(dirname "$coverage_json")")"
-profile="$(dirname "$coverage_json")/default.profdata"
+coverage_directory="$(dirname "$coverage_json")"
+build_directory="$(dirname "$coverage_directory")"
+profile="$coverage_directory/default.profdata"
 # SwiftPM names the test bundle after the test target or after the package, depending on its build system.
 test_binary="$build_directory/TokenRationTests.xctest/Contents/MacOS/TokenRationTests"
-if [[ ! -e "$test_binary" ]]; then
-  test_binary="$build_directory/TokenRationPackageTests.xctest/Contents/MacOS/TokenRationPackageTests"
+package_test_binary="$build_directory/TokenRationPackageTests.xctest/Contents/MacOS/TokenRationPackageTests"
+if [[ ! -e "$test_binary" && -e "$package_test_binary" ]]; then
+  test_binary="$package_test_binary"
 fi
-for required in "$profile" "$test_binary"; do
-  if [[ ! -e "$required" ]]; then
-    echo "error: coverage input is missing: $required" >&2
+mcp_binary="$build_directory/tokenration-mcp"
+
+for required_file in "$profile" "$test_binary" "$mcp_binary"; do
+  if [[ ! -e "$required_file" ]]; then
+    echo "error: coverage input is missing: $required_file" >&2
     exit 1
   fi
 done
 
-# One report per library the tests import. The executables are launchers, which no test runs.
-report() {
-  local area="$1" library="$2"
-  echo
-  echo "== $area (Sources/$library)"
-  xcrun llvm-cov report "$test_binary" -instr-profile="$profile" "$PWD/Sources/$library"
-}
-report "App" TokenRationApp
-report "Shared state" UsageState
+coverage_temporary_directory="$(mktemp -d "${TMPDIR:-/tmp}/tokenration-coverage.XXXXXX")"
+trap 'rm -rf "$coverage_temporary_directory"' EXIT
+
+logic_report="$coverage_temporary_directory/logic.json"
+mcp_report="$coverage_temporary_directory/mcp.json"
+
+# The launchers, the views, the start-up wiring and the user's log are left out: no test runs them, by the rule
+# that tests never reach this Mac's real state.
+xcrun llvm-cov export "$test_binary" \
+  -instr-profile="$profile" \
+  -summary-only \
+  -ignore-filename-regex='(^|/)(Tests|\.build)/|/Sources/(TokenRationLauncher|TokenRationMCPLauncher)/|/Sources/TokenRation/(Application|AppDelegate|Log|StatusBarController|UsagePanelView)\.swift' \
+  > "$logic_report"
+
+xcrun llvm-cov export "$mcp_binary" \
+  -instr-profile="$profile" \
+  -summary-only \
+  -ignore-filename-regex='(^|/)(Tests|\.build)/|/Sources/(UsageState|TokenRation|TokenRationLauncher|TokenRationMCPLauncher)/' \
+  > "$mcp_report"
+
+"$script_directory/check-coverage.sh" "Core and application model" "$logic_report" 90 80 80
+"$script_directory/check-coverage.sh" "MCP server" "$mcp_report" 90 85 75

@@ -23,9 +23,9 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v7
 
-    # The suite runs once, with coverage. swift test has no per-test time limit, so this is the floor for a test
+    # The suite runs once, with coverage, and fails below its floors. swift test has no per-test time limit, so this is the floor for a test
     # a regression leaves waiting: without it the job would run to GitHub's six-hour default.
-    - name: Build, run tests and report coverage
+    - name: Test and enforce coverage
       timeout-minutes: 15
       run: make coverage
 
