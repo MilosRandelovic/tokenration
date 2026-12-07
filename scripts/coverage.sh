@@ -32,12 +32,14 @@ trap 'rm -rf "$coverage_temporary_directory"' EXIT
 logic_report="$coverage_temporary_directory/logic.json"
 mcp_report="$coverage_temporary_directory/mcp.json"
 
-# The launchers, the live dependencies, the views and the start-up wiring are left out: no test runs them, by the
-# rule that tests never reach this Mac's real state.
+# The libraries the tests link: UsageState, TokenRation and TokenRationMCP, which the MCP area below measures again
+# on its own binary. Left out are the launchers and TokenRationLive, which hold no decisions and which the test target
+# cannot import, and the views and the call that runs the app (Application, StatusBarController, UsagePanelView), which
+# drive AppKit and SwiftUI and no test runs; the rules they use live in measured files such as MenuBarLayout.
 xcrun llvm-cov export "$test_binary" \
   -instr-profile="$profile" \
   -summary-only \
-  -ignore-filename-regex='(^|/)(Tests|\.build)/|/Sources/(TokenRationLive|TokenRationLauncher|TokenRationMCPLauncher)/|/Sources/TokenRation/(Application|AppDelegate|StatusBarController|UsagePanelView)\.swift' \
+  -ignore-filename-regex='(^|/)(Tests|\.build)/|/Sources/(TokenRationLive|TokenRationLauncher|TokenRationMCPLauncher)/|/Sources/TokenRation/(Application|StatusBarController|UsagePanelView)\.swift' \
   > "$logic_report"
 
 xcrun llvm-cov export "$mcp_binary" \
@@ -46,5 +48,5 @@ xcrun llvm-cov export "$mcp_binary" \
   -ignore-filename-regex='(^|/)(Tests|\.build)/|/Sources/(UsageState|TokenRation|TokenRationLive|TokenRationLauncher|TokenRationMCPLauncher)/' \
   > "$mcp_report"
 
-"$script_directory/check-coverage.sh" "Core and application model" "$logic_report" 90 90 90
+"$script_directory/check-coverage.sh" "Libraries" "$logic_report" 90 90 90
 "$script_directory/check-coverage.sh" "MCP server" "$mcp_report" 90 90 90
