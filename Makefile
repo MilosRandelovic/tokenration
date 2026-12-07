@@ -12,7 +12,7 @@ all: build
 build:
 	swift build
 
-# Run the test suite. Each test class runs in a worker process of its own, and an import the test target
+# Run the test suite. Each test runs in a worker process of its own, and an import the test target
 # does not declare fails the build.
 test:
 	swift test --parallel --explicit-target-dependency-import-check error
