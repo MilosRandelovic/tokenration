@@ -1,90 +1,6 @@
 import Foundation
 import XCTest
-
-/// How a script run ended and what it printed.
-struct ScriptResult {
-  let status: Int32
-  let standardOutput: String
-  let standardError: String
-}
-
-/// Runs the repository's scripts, or copies of them, with their output written to files in a directory of the test's own.
-enum ScriptFixture {
-  static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent()
-
-  static func script(_ name: String) -> URL { repository.appendingPathComponent("scripts").appendingPathComponent(name) }
-
-  /// A run that outlived its bound, named by its script so the failure says which one did not end.
-  struct Timeout: Error, CustomStringConvertible {
-    let script: String
-    let seconds: TimeInterval
-    var description: String { "\(script) did not exit within \(seconds) seconds" }
-  }
-
-  /// Runs `executable` with `arguments` and waits for it to exit, with `stubs`, when given, first on `PATH`. A run still going
-  /// after `timeout` is killed and throws `Timeout`, named `name` or else by the executable.
-  static func run(
-    _ executable: URL, arguments: [String], outputIn directory: URL, stubs: URL? = nil, extraEnvironment: [String: String] = [:],
-    named name: String? = nil, timeout: TimeInterval = 30
-  ) throws -> ScriptResult {
-    var environment = ProcessInfo.processInfo.environment.merging(extraEnvironment) { _, new in new }
-    if let stubs { environment["PATH"] = stubs.path + ":" + (environment["PATH"] ?? "/usr/bin:/bin") }
-    let run = UUID().uuidString
-    let standardOutput = directory.appendingPathComponent("stdout-\(run)")
-    let standardError = directory.appendingPathComponent("stderr-\(run)")
-    for file in [standardOutput, standardError] { FileManager.default.createFile(atPath: file.path, contents: nil) }
-    let outputHandle = try FileHandle(forWritingTo: standardOutput)
-    let errorHandle = try FileHandle(forWritingTo: standardError)
-    defer {
-      try? outputHandle.close()
-      try? errorHandle.close()
-    }
-    let process = Process()
-    process.executableURL = executable
-    process.arguments = arguments
-    process.environment = environment
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = outputHandle
-    process.standardError = errorHandle
-    let exited = DispatchSemaphore(value: 0)
-    process.terminationHandler = { _ in exited.signal() }
-    try process.run()
-    if exited.wait(timeout: .now() + timeout) == .timedOut {
-      kill(process.processIdentifier, SIGKILL)
-      process.waitUntilExit()
-      throw Timeout(script: name ?? executable.lastPathComponent, seconds: timeout)
-    }
-    process.waitUntilExit()
-    return ScriptResult(
-      status: process.terminationStatus, standardOutput: try String(contentsOf: standardOutput, encoding: .utf8),
-      standardError: try String(contentsOf: standardError, encoding: .utf8))
-  }
-
-  /// Runs `arguments` with bash, as `run` does, naming a run that outlives `timeout` by the script it ran.
-  static func bash(
-    _ arguments: [String], outputIn directory: URL, stubs: URL? = nil, extraEnvironment: [String: String] = [:], timeout: TimeInterval = 30
-  ) throws -> ScriptResult {
-    try run(
-      URL(fileURLWithPath: "/bin/bash"), arguments: arguments, outputIn: directory, stubs: stubs, extraEnvironment: extraEnvironment,
-      named: arguments.first.map { URL(fileURLWithPath: $0).lastPathComponent }, timeout: timeout)
-  }
-
-  static func writeExecutable(_ contents: String, to url: URL) throws {
-    try Data(contents.utf8).write(to: url)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-  }
-}
-
-extension XCTestCase {
-  /// A directory of this test's own, removed when the test ends: parallel runs share the temporary directory.
-  func makeScriptDirectory(_ prefix: String) throws -> URL {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tokenration-\(prefix)-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-    return directory
-  }
-}
+import os
 
 /// `scripts/check-coverage.sh`, the gate `make coverage` ends with, on llvm-cov summary reports of the tests' own.
 final class CoverageGateTests: XCTestCase {
@@ -146,10 +62,28 @@ final class CoverageGateTests: XCTestCase {
 final class ScriptFixtureTests: XCTestCase {
   func testARunThatOutlivesItsBoundFailsWithTheScriptsName() throws {
     let directory = try makeScriptDirectory("script-fixture")
+    let fixture = try HangingFixture(directory: directory)
+    addTeardownBlock { fixture.killSurvivors() }
     let script = directory.appendingPathComponent("outlives-its-bound.sh")
-    try ScriptFixture.writeExecutable("#!/bin/bash\nexec /bin/sleep 30\n", to: script)
-    XCTAssertThrowsError(try ScriptFixture.bash([script.path], outputIn: directory, timeout: 0.5)) { error in
-      XCTAssertEqual(String(describing: error), "outlives-its-bound.sh did not exit within 0.5 seconds")
+    // The fixture never ends by itself, and the script waits on it, started in the background of the script's own process group.
+    try ScriptFixture.writeExecutable("#!/bin/bash\n'\(fixture.url.path)' &\nwait\n", to: script)
+    let outcome = OSAllocatedUnfairLock<String?>(initialState: nil)
+    let returned = XCTestExpectation(description: "ScriptFixture.bash returned")
+    DispatchQueue.global().async {
+      let description: String
+      do {
+        _ = try ScriptFixture.bash([script.path], outputIn: directory, timeout: 0.5)
+        description = "the run returned without throwing"
+      } catch { description = String(describing: error) }
+      outcome.withLock { $0 = description }
+      returned.fulfill()
     }
+    // Without the kill the run would wait on the fixture until teardown, so this wait is bounded and fails on its own.
+    guard XCTWaiter().wait(for: [returned], timeout: 10) == .completed else {
+      XCTFail("ScriptFixture.bash was still waiting 10 seconds after its 0.5 second bound: the kill did not end the run")
+      return
+    }
+    XCTAssertEqual(outcome.withLock { $0 }, "outlives-its-bound.sh did not exit within 0.5 seconds")
+    XCTAssertEqual(fixture.waitForExit(), 0, "The fixture the script started outlived the kill")
   }
 }
