@@ -86,7 +86,9 @@ Sources/TokenRation/
 ├── RPCExchange.swift                one JSON-RPC exchange with a CLI over stdio
 ├── UsageProviding.swift             the provider protocol and UsageError
 ├── KeychainToken.swift              reads the Claude token via /usr/bin/security
+├── LogFile.swift                    the diagnostics log's file and rotation rules
 ├── Preferences.swift                which metrics are pinned
+├── MenuBarLayout.swift              the menu bar's naming and placement rules
 ├── StatusBarController.swift        menu-bar item + the custom dropdown panel
 ├── UsagePanelView.swift             SwiftUI panel: tabs, meters, pins, states, About
 ├── UpdateChecker.swift              the GitHub release check
