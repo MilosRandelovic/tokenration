@@ -1,6 +1,6 @@
 # TokenRation Makefile
 
-.PHONY: all build test coverage format lint icon app release clean help
+.PHONY: all build test coverage format lint shellcheck icon app release clean help
 
 # The sources both format and lint operate on, named once so the two cannot drift apart.
 FORMAT_PATHS = Package.swift Sources Tests
@@ -31,6 +31,10 @@ format:
 lint:
 	swift format lint --strict --recursive $(FORMAT_PATHS)
 
+# Check every script with shellcheck, following what each sources (what CI runs after lint)
+shellcheck:
+	shellcheck -x scripts/*.sh
+
 # Regenerate Resources/AppIcon.icns from scripts/make-icon.swift
 icon:
 	swift scripts/make-icon.swift
@@ -50,13 +54,14 @@ clean:
 # Show help
 help:
 	@echo "Available targets:"
-	@echo "  build    - Build the application"
-	@echo "  test     - Run the test suite"
-	@echo "  coverage - Run tests and enforce coverage thresholds"
-	@echo "  format   - Format the sources in place"
-	@echo "  lint     - Check formatting and lint rules (what CI runs)"
-	@echo "  icon     - Regenerate the app icon"
-	@echo "  app      - Build TokenRation.app (ad-hoc signed, local use)"
-	@echo "  release  - Build a distributable release and update the cask"
-	@echo "  clean    - Clean build artifacts"
-	@echo "  help     - Show this help"
+	@echo "  build      - Build the application"
+	@echo "  test       - Run the test suite"
+	@echo "  coverage   - Run tests and enforce coverage thresholds"
+	@echo "  format     - Format the sources in place"
+	@echo "  lint       - Check formatting and lint rules (what CI runs)"
+	@echo "  shellcheck - Check the scripts with shellcheck (what CI runs)"
+	@echo "  icon       - Regenerate the app icon"
+	@echo "  app        - Build TokenRation.app (ad-hoc signed, local use)"
+	@echo "  release    - Build a distributable release and update the cask"
+	@echo "  clean      - Clean build artifacts"
+	@echo "  help       - Show this help"
