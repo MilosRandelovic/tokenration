@@ -54,7 +54,7 @@ make coverage                   # run it with coverage, failing below its floors
 make format                     # format the sources (CI fails on unformatted code)
 make shellcheck                 # check the scripts with shellcheck (CI fails on a finding)
 make app                        # TokenRation.app, ad-hoc signed (local use)
-make release                    # distributable build; notarized with a Developer ID cert
+make release                    # distributable build, notarized with a Developer ID cert; prints the cask it would write
 swift run TokenRation           # run from source (dies with the shell — fine for a quick check)
 ```
 

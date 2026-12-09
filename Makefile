@@ -43,7 +43,7 @@ icon:
 app:
 	./scripts/build-app.sh
 
-# Build a distributable release and update the Homebrew cask
+# Build a distributable release; rewrite the Homebrew cask in GitHub Actions, print it rewritten locally
 release:
 	./scripts/release.sh
 
@@ -62,6 +62,6 @@ help:
 	@echo "  shellcheck - Check the scripts with shellcheck (what CI runs)"
 	@echo "  icon       - Regenerate the app icon"
 	@echo "  app        - Build TokenRation.app (ad-hoc signed, local use)"
-	@echo "  release    - Build a distributable release and update the cask"
+	@echo "  release    - Build a distributable release; rewrite the cask in GitHub Actions, print it locally"
 	@echo "  clean      - Clean build artifacts"
 	@echo "  help       - Show this help"

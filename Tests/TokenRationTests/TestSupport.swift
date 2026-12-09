@@ -326,3 +326,50 @@ extension XCTestCase {
     return directory
   }
 }
+
+/// A byte copy of `Casks/tokenration.rb` in homebrew-tokenration at 9ac30ee, the cask of 1.2.1. The update check reads this
+/// shape from the tap and `scripts/update-cask.sh` rewrites it, so their tests start from the real cask rather than one
+/// invented for them; a copy rather than a fetch, because a test never reaches the network.
+let tapCask = #"""
+  cask "tokenration" do
+    version "1.2.1"
+    # Set by TokenRation CI when a release is published — not edited by hand.
+    sha256 "97c187878df70855de6aff61ce1748bd605e92967c53d2a6f68933e150684464"
+
+    url "https://github.com/MilosRandelovic/tokenration/releases/download/v#{version}/TokenRation.zip"
+    name "TokenRation"
+    desc "Menu-bar gauge for Claude, Codex and Grok usage (session, weekly, spend)"
+    homepage "https://github.com/MilosRandelovic/tokenration"
+
+    livecheck do
+      url :url
+      strategy :github_latest
+    end
+
+    depends_on macos: :sonoma
+
+    app "TokenRation.app"
+    # Bundled MCP server, so agents can read usage without a second install.
+    binary "#{appdir}/TokenRation.app/Contents/MacOS/tokenration-mcp"
+
+    # Quit the running menu-bar app before replacing it, so an upgrade doesn't leave the old
+    # process running against a swapped-out bundle.
+    uninstall quit: "com.milosrandelovic.tokenration"
+
+    zap trash: "~/Library/Preferences/com.milosrandelovic.tokenration.plist"
+
+    caveats <<~EOS
+      To let coding agents read your usage, register the bundled MCP server:
+
+        claude mcp add tokenration -- tokenration-mcp
+        codex mcp add tokenration -- tokenration-mcp
+        grok mcp add tokenration tokenration-mcp
+    EOS
+  end
+
+  """#
+
+/// The tap's cask with its version line set to `version`; the checksum stays 1.2.1's.
+func caskOffering(_ version: String) -> String {
+  tapCask.replacingOccurrences(of: #"  version "1.2.1""#, with: #"  version "\#(version)""#)
+}

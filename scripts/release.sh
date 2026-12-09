@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 
-# Build, sign and publish TokenRation.app, then update the Homebrew cask's version and
-# checksum. Run by CI on a version bump; also runnable locally.
+# Build, sign and notarize TokenRation.app, then rewrite the Homebrew cask's version and
+# checksum. Run by CI on a version bump; also runnable locally, where it prints the cask as the
+# release would write it and leaves the sibling tap checkout as it was.
 #
 # The app is signed with a "Developer ID Application" certificate and the hardened runtime, notarized
 # and stapled. Without that certificate it refuses to build: an ad-hoc release would install but be
@@ -12,7 +13,9 @@
 #   NOTARY_PROFILE  stored notarytool credential profile (default: TokenRation-notary)
 #   NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD
 #                   notary credentials, used instead of a stored profile
-#   TAP_CASK        cask file to update (default: ../homebrew-tokenration/Casks/tokenration.rb)
+#   TAP_CASK        cask file to rewrite in GitHub Actions, or to print rewritten in a local run
+#                   (default: ../homebrew-tokenration/Casks/tokenration.rb); a cask that is missing stops
+#                   the release in GitHub Actions, or when TAP_CASK is set
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -69,7 +72,7 @@ xcrun stapler validate "$APP"
 echo "==> Gatekeeper assessment:"
 spctl -a -vvv -t install "$APP" || true
 
-# 5. Produce the distributable zip and update the Homebrew cask.
+# 5. Produce the distributable zip and rewrite the Homebrew cask (in GitHub Actions) or print it (locally).
 rm -f "$ZIP"
 /usr/bin/ditto -c -k --keepParent "$APP" "$ZIP"
 SHA="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
@@ -79,20 +82,13 @@ echo "    artifact: $(pwd)/$ZIP"
 echo "    version:  $SHORT_VERSION"
 echo "    sha256:   $SHA"
 
-# Update the cask in the sibling tap (override the path with TAP_CASK=…).
-CASK="${TAP_CASK:-../homebrew-tokenration/Casks/tokenration.rb}"
-if [ -f "$CASK" ]; then
-  /usr/bin/sed -i '' -E "s/^  version \".*\"/  version \"$SHORT_VERSION\"/" "$CASK"
-  /usr/bin/sed -i '' -E "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" "$CASK"
-  echo "==> Updated cask: $CASK"
-else
-  echo "==> Cask not found at $CASK — paste the version/sha256 above into your cask."
-fi
+# The release's only cask step: a cask it cannot update fails the release here, before its tag. update_tap_cask's comment
+# in common.sh gives each case.
+update_tap_cask "$SHORT_VERSION" "$SHA"
 
 cat <<NEXT
 
-Release flow:
-  1. Create a GitHub release tagged v$SHORT_VERSION on MilosRandelovic/tokenration and
-   upload $ZIP to it.
-  2. Commit & push the updated cask in the homebrew-tokenration tap.
+Publishing is release.yml's, on the push to main that raises SHORT_VERSION: it tags v$SHORT_VERSION, creates the
+GitHub release with $ZIP and opens the tap's pull request, which carries its run's edit to the cask. A local run only
+builds and prints the cask, and leaves the sibling tap checkout as it was.
 NEXT
