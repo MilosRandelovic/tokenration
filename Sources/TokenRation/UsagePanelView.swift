@@ -60,7 +60,7 @@ struct UsagePanelView: View {
     }
   }
 
-  /// One tab per detected provider. Only shown when both are set up.
+  /// One tab per detected provider. Only shown when more than one is set up.
   ///
   /// The system segmented control, deliberately: it is the standard way to switch between a few
   /// mutually exclusive views, and it picks up whatever the current OS does with selection and
@@ -251,8 +251,8 @@ struct UsagePanelView: View {
         Label("Up to date", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
       }
       Text(
-        "Your Claude and Codex usage in the menu bar.\n\n" + "No separate sign-in: it reuses the credentials the Claude Code and Codex "
-          + "CLIs already store, and never changes them."
+        "Your Claude, Codex and Grok usage in the menu bar.\n\n" + "No separate sign-in: it reuses the sign-ins the Claude Code, Codex "
+          + "and Grok Build CLIs already store, and never changes them itself."
       ).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       Link("github.com/MilosRandelovic/tokenration", destination: URL(string: "https://github.com/MilosRandelovic/tokenration")!).font(
         .caption)
