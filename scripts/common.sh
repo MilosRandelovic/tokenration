@@ -5,7 +5,7 @@
 APP_NAME="TokenRation"
 MCP_NAME="tokenration-mcp"
 BUNDLE_ID="com.milosrandelovic.tokenration"
-SHORT_VERSION="1.2.1"
+SHORT_VERSION="1.2.2"
 BUILD_VERSION="1"
 MIN_MACOS="14.0"
 ICON_NAME="AppIcon"
