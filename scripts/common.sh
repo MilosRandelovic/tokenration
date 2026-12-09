@@ -15,7 +15,7 @@ ICON_NAME="AppIcon"
 assemble_bundle() {
   local root
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  cd "$root"
+  cd "$root" || return
 
   echo "==> Building release"
   # SwiftPM passes the deployment target to the linker but not the SDK version, so ld stamps
@@ -25,7 +25,8 @@ assemble_bundle() {
   local sdkVersion
   sdkVersion="$(xcrun --show-sdk-version)"
   swift build -c release -Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_MACOS" -Xlinker "$sdkVersion"
-  local binDir="$(swift build -c release --show-bin-path)"
+  local binDir
+  binDir="$(swift build -c release --show-bin-path)"
   local bin="$binDir/$APP_NAME"
 
   APP="$root/$APP_NAME.app"
