@@ -275,3 +275,179 @@ final class TapCaskUpdateTests: XCTestCase {
     XCTAssertEqual(script.filter { $0.contains("GITHUB_ACTIONS") }, [])
   }
 }
+
+/// `scripts/release-notes.sh`, on changelogs of the tests' own, and where release.yml runs it.
+final class ReleaseNotesTests: XCTestCase {
+  private let changelog = """
+    # Changelog
+
+    ## [1.3.0] - 2026-12-11
+
+    - A version whose heading carries more than the version.
+
+    ## [1.2.2]
+
+    - First.
+
+    - Second.
+
+
+    ## [1.2.1]
+
+    - Older.
+
+    """
+
+  private func notes(_ arguments: [String], changelog contents: String? = nil) throws -> (result: ScriptResult, changelog: URL) {
+    let directory = try makeScriptDirectory("release-notes")
+    let file = directory.appendingPathComponent("CHANGELOG.md")
+    try Data((contents ?? changelog).utf8).write(to: file)
+    let result = try ScriptFixture.run(ScriptFixture.script("release-notes.sh"), arguments: arguments + [file.path], outputIn: directory)
+    return (result, file)
+  }
+
+  func testASectionIsPrintedUpToTheNextHeadingWithoutTheBlankLinesAroundIt() throws {
+    let (result, _) = try notes(["1.2.2"])
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(result.standardOutput, "- First.\n\n- Second.\n")
+    XCTAssertEqual(result.standardError, "")
+  }
+
+  func testTheLastSectionRunsToTheEndOfTheChangelog() throws {
+    let (result, _) = try notes(["1.2.1"])
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(result.standardOutput, "- Older.\n")
+  }
+
+  /// A `###` subheading inside a section is part of its notes: only a `## ` heading ends the section.
+  func testASubheadingInsideASectionIsPartOfItsNotes() throws {
+    let (result, _) = try notes(
+      ["1.2.2"], changelog: "# Changelog\n\n## [1.2.2]\n\n- First.\n\n### Fixed\n\n- Second.\n\n## [1.2.1]\n\n- Older.\n")
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(result.standardOutput, "- First.\n\n### Fixed\n\n- Second.\n")
+  }
+
+  /// 1.2.3's heading is absent, and 1.3.0's carries a date after the version: a heading is the version's only when it is the
+  /// whole line, as the changelog writes it.
+  func testAVersionWithNoSectionIsRefused() throws {
+    for version in ["1.2.3", "1.3.0"] {
+      let (result, file) = try notes([version])
+      XCTAssertEqual(result.status, 1, version)
+      XCTAssertEqual(result.standardOutput, "", version)
+      XCTAssertEqual(result.standardError, "error: \(file.path) has no notes under '## [\(version)]'\n", version)
+    }
+  }
+
+  func testAnEmptySectionIsRefused() throws {
+    let (result, file) = try notes(["1.2.2"], changelog: "# Changelog\n\n## [1.2.2]\n\n\n## [1.2.1]\n\n- Older.\n")
+    XCTAssertEqual(result.status, 1)
+    XCTAssertEqual(result.standardError, "error: \(file.path) has no notes under '## [1.2.2]'\n")
+  }
+
+  /// A line of spaces or tabs alone is blank as well, so a space-only line before the notes and a tab-only line after them are
+  /// trimmed as empty ones are.
+  func testWhitespaceOnlyLinesAroundTheNotesAreTrimmed() throws {
+    let (result, _) = try notes(["1.2.2"], changelog: "# Changelog\n\n## [1.2.2]\n \n- First.\n\t\n## [1.2.1]\n\n- Older.\n")
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(result.standardOutput, "- First.\n")
+  }
+
+  /// A section of nothing but spaces and tabs has no notes either.
+  func testASectionOfWhitespaceOnlyLinesIsRefused() throws {
+    let (result, file) = try notes(["1.2.2"], changelog: "# Changelog\n\n## [1.2.2]\n \n\t\n## [1.2.1]\n\n- Older.\n")
+    XCTAssertEqual(result.status, 1)
+    XCTAssertEqual(result.standardOutput, "")
+    XCTAssertEqual(result.standardError, "error: \(file.path) has no notes under '## [1.2.2]'\n")
+  }
+
+  /// Given VERSION alone, the script reads the CHANGELOG.md beside its `scripts/` directory, as release.yml runs it: here a copy of
+  /// the script beside a changelog of the test's own, never the repository's.
+  func testWithoutAChangelogArgumentTheOneBesideScriptsIsRead() throws {
+    let directory = try makeScriptDirectory("release-notes")
+    let scripts = directory.appendingPathComponent("scripts")
+    try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
+    let script = scripts.appendingPathComponent("release-notes.sh")
+    try FileManager.default.copyItem(at: ScriptFixture.script("release-notes.sh"), to: script)
+    try Data(changelog.utf8).write(to: directory.appendingPathComponent("CHANGELOG.md"))
+    let result = try ScriptFixture.run(script, arguments: ["1.2.2"], outputIn: directory)
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(result.standardOutput, "- First.\n\n- Second.\n")
+  }
+
+  func testAMissingChangelogIsRefused() throws {
+    let directory = try makeScriptDirectory("release-notes")
+    let missing = directory.appendingPathComponent("CHANGELOG.md")
+    let result = try ScriptFixture.run(ScriptFixture.script("release-notes.sh"), arguments: ["1.2.2", missing.path], outputIn: directory)
+    XCTAssertEqual(result.status, 1)
+    XCTAssertEqual(result.standardError, "error: no changelog at \(missing.path)\n")
+  }
+
+  func testWrongArgumentsReportUsage() throws {
+    let directory = try makeScriptDirectory("release-notes")
+    for arguments in [[], ["1.2.2", "CHANGELOG.md", "extra"]] {
+      let result = try ScriptFixture.run(ScriptFixture.script("release-notes.sh"), arguments: arguments, outputIn: directory)
+      XCTAssertEqual(result.status, 2, "\(arguments)")
+      XCTAssertEqual(result.standardError, "usage: release-notes.sh VERSION [CHANGELOG]\n", "\(arguments)")
+    }
+  }
+
+  func testHelpPrintsTheHeader() throws {
+    let result = try ScriptFixture.run(
+      ScriptFixture.script("release-notes.sh"), arguments: ["--help"], outputIn: try makeScriptDirectory("release-notes"))
+    XCTAssertEqual(result.status, 0)
+    XCTAssertEqual(
+      result.standardOutput,
+      #"""
+      Prints CHANGELOG.md's section for a version: the notes of that version's GitHub release.
+
+      POSIX sh, run by release.yml before anything is built or tagged. CHANGELOG.md is the one source of release notes, so a
+      version with no section there, or an empty one, stops the release before it starts.
+
+      Usage: release-notes.sh VERSION [CHANGELOG]
+        VERSION    the version whose section is printed: the lines under the line `## [VERSION]`, up to the next `## ` heading,
+                   without the blank lines around them
+        CHANGELOG  the changelog to read; CHANGELOG.md at the repository root when omitted
+        --help     print this header
+      """# + "\n")
+  }
+
+  /// The steps of release.yml's job, each from its `- name:` line to the next, without comment and blank lines, so a step is
+  /// held by what it runs and a call commented out is a call removed.
+  private func releaseSteps() throws -> [[String]] {
+    var steps: [[String]] = []
+    for line in try repositoryLines(".github/workflows/release.yml") {
+      let content = line.trimmingCharacters(in: .whitespaces)
+      if content.isEmpty || content.hasPrefix("#") { continue }
+      if line.hasPrefix("    - name: ") { steps.append([line]) } else if !steps.isEmpty { steps[steps.count - 1].append(line) }
+    }
+    return steps
+  }
+
+  /// The notes are read from the changelog before anything is built or tagged, and are what the GitHub release carries.
+  func testReleaseYmlReadsTheNotesFromTheChangelogBeforeBuildingAndReleasesThem() throws {
+    let steps = try releaseSteps()
+    let names = steps.map { $0[0].dropFirst("    - name: ".count) }
+    let notes = try XCTUnwrap(steps.firstIndex { $0[0] == "    - name: Read release notes from the changelog" })
+    XCTAssertEqual(
+      steps[notes],
+      [
+        "    - name: Read release notes from the changelog", "      id: release_notes", "      env:",
+        "        VERSION: ${{ steps.version.outputs.version }}", "      run: |", #"        NOTES_FILE="$RUNNER_TEMP/release-notes.md""#,
+        #"        scripts/release-notes.sh "$VERSION" > "$NOTES_FILE""#, #"        echo "notes_file=$NOTES_FILE" >> "$GITHUB_OUTPUT""#,
+      ])
+    let build = try XCTUnwrap(names.firstIndex(of: "Build release archive and update cask"))
+    let tag = try XCTUnwrap(names.firstIndex(of: "Create and push tag"))
+    let release = try XCTUnwrap(names.firstIndex(of: "Create GitHub Release"))
+    XCTAssertLessThan(notes, build)
+    XCTAssertLessThan(notes, tag)
+    XCTAssertLessThan(build, tag, "the cask is rewritten before the tag, so a cask update-cask.sh refuses stops the release before its tag")
+    XCTAssertEqual(
+      steps[release],
+      [
+        "    - name: Create GitHub Release",
+        #"      run: gh release create "$RELEASE_TAG" TokenRation.zip --title "$RELEASE_TAG" --notes-file "$RELEASE_NOTES_FILE""#,
+        "      env:", "        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}", "        RELEASE_TAG: ${{ steps.version.outputs.tag }}",
+        "        RELEASE_NOTES_FILE: ${{ steps.release_notes.outputs.notes_file }}",
+      ])
+  }
+}
