@@ -59,8 +59,8 @@ private final class StubNotifier: UpdateNotifying {
   }
 }
 
-/// GitHub's answer naming `tag` the latest release.
-private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLProtocol.respond(200, body: #"{"tag_name":"\#(tag)"}"#) }
+/// GitHub's answer holding the tap's cask, offering `version`.
+private func caskAnswer(_ version: String) -> StubURLProtocol.Handler { StubURLProtocol.respond(200, body: caskOffering(version)) }
 
 // MARK: - Update checking
 
@@ -100,9 +100,75 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
     XCTAssertTrue(UpdateChecker.isNewer("1.0.1", than: "1.0.beta"))
   }
 
-  /// The About link opens the latest release of this repository.
-  func testReleasesLinkIsTheLatestRelease() {
-    XCTAssertEqual(makeChecker().releasesURL.absoluteString, "https://github.com/MilosRandelovic/tokenration/releases/latest")
+  /// The release link opens the release of the version the cask offers, the one the cask downloads, rather than the latest
+  /// release, which can be newer than the cask; before any check there is no version to link to.
+  func testReleaseLinkIsTheCasksVersion() async {
+    let checker = makeChecker(answering: caskAnswer("1.0.6"))
+    XCTAssertNil(checker.availableUpdate)
+    await checker.check()
+    XCTAssertEqual(checker.availableUpdate?.version, "1.0.6")
+    XCTAssertEqual(checker.availableUpdate?.releaseURL.absoluteString, "https://github.com/MilosRandelovic/tokenration/releases/tag/v1.0.6")
+  }
+
+  /// An update is available only when the cask offers a version newer than a running one: none for the same or an older
+  /// version, and none in an unbundled build, which has no version to compare.
+  func testAnUpdateIsAvailableOnlyForANewerVersionThanTheRunningOne() {
+    let defaults = makeDefaults()
+    defaults.set("1.0.6", forKey: "offeredCaskVersion")
+    for running in [nil, "1.0.6", "1.0.7"] {
+      XCTAssertNil(makeChecker(defaults: defaults, currentVersion: running).availableUpdate, running ?? "unbundled")
+    }
+    let update = makeChecker(defaults: defaults, currentVersion: "1.0.5").availableUpdate
+    XCTAssertEqual(update?.version, "1.0.6")
+    XCTAssertEqual(update?.releaseURL.absoluteString, "https://github.com/MilosRandelovic/tokenration/releases/tag/v1.0.6")
+  }
+
+  /// The tap's own cask offers the version on its one `version` line, and a version of any number of parts, each of any number
+  /// of digits, is read whole.
+  func testTheTapsCaskOffersItsVersion() {
+    XCTAssertEqual(UpdateChecker.caskVersion(in: tapCask), "1.2.1")
+    for version in ["1.2.10", "10", "1.2.3.4"] { XCTAssertEqual(UpdateChecker.caskVersion(in: caskOffering(version)), version) }
+  }
+
+  /// A `version` line indented deeper than the cask's own stanzas, as one inside a block would be, is not the cask's version.
+  func testANestedVersionLineIsNotTheCasksVersion() {
+    let nested = tapCask.replacingOccurrences(of: "    url :url\n", with: "    url :url\n    version \"9.9.9\"\n")
+    XCTAssertNotEqual(nested, tapCask)
+    XCTAssertEqual(UpdateChecker.caskVersion(in: nested), "1.2.1")
+  }
+
+  /// A cask with no `version` line offers nothing: what `update-cask.sh` would have refused.
+  func testACaskWithoutAVersionLineOffersNone() {
+    let withoutVersion = tapCask.replacingOccurrences(of: #"  version "1.2.1""# + "\n", with: "")
+    XCTAssertNotEqual(withoutVersion, tapCask)
+    XCTAssertNil(UpdateChecker.caskVersion(in: withoutVersion))
+  }
+
+  /// A cask with two `version` lines offers nothing, even when the two agree, since it is not a cask `update-cask.sh` wrote.
+  func testACaskWithTwoVersionLinesOffersNone() {
+    let twice = tapCask.replacingOccurrences(of: #"  version "1.2.1""#, with: #"  version "1.2.1""# + "\n" + #"  version "1.2.1""#)
+    XCTAssertNil(UpdateChecker.caskVersion(in: twice))
+  }
+
+  /// A second `version` line of another shape after the real one offers nothing: here only the count of lines that start
+  /// `  version ` decides, since the real line alone has the version's shape, as `CaskUpdateTests`' "a second version line of
+  /// another shape" does for `update-cask.sh`.
+  func testASecondVersionLineOfAnotherShapeOffersNone() {
+    let cask = tapCask.replacingOccurrences(of: #"  version "1.2.1""#, with: #"  version "1.2.1""# + "\n  version :latest")
+    XCTAssertNotEqual(cask, tapCask)
+    XCTAssertNil(UpdateChecker.caskVersion(in: cask))
+  }
+
+  /// A `version` line of any other shape offers nothing, rather than a version read from part of it.
+  func testAVersionLineOfAnyOtherShapeOffersNone() {
+    for line in [
+      #"  version "1.2.2" # pinned"#, #"  version "v1.2.2""#, #"  version "1.2.x""#, #"  version "1..2""#, #"  version "1.2.""#,
+      #"  version """#, #"  version "١.٢.٣""#, "  version :latest", #"  version '1.2.2'"#,
+    ] {
+      let cask = tapCask.replacingOccurrences(of: #"  version "1.2.1""#, with: line)
+      XCTAssertNotEqual(cask, tapCask, line)
+      XCTAssertNil(UpdateChecker.caskVersion(in: cask), line)
+    }
   }
 
   /// A recorded check must suppress the next request for the whole gap; without this the panel
@@ -110,18 +176,18 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
   func testRecentCheckIsSkipped() async {
     let defaults = makeDefaults()
     defaults.set(Date(), forKey: UpdateChecker.lastCheckKey)
-    defaults.set("0.9.9", forKey: "latestKnownVersion")
+    defaults.set("0.9.9", forKey: "offeredCaskVersion")
     let asked = Box(0)
     let checker = makeChecker(
       defaults: defaults,
       answering: { request in
         asked.value += 1
-        return releaseAnswer("v2.0.0")(request)
+        return caskAnswer("2.0.0")(request)
       })
 
     await checker.check()
     XCTAssertEqual(asked.value, 0, "a recent check must not ask GitHub again")
-    XCTAssertEqual(checker.latestVersion, "0.9.9", "a skipped check must not disturb the cached answer")
+    XCTAssertEqual(checker.offeredVersion, "0.9.9", "a skipped check must not disturb the cached answer")
   }
 
   /// With no record of a previous check, the first one has to run.
@@ -139,21 +205,23 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
   /// nothing on launch even when an update is already known.
   func testCachedVersionIsRestoredAtInit() {
     let defaults = makeDefaults()
-    defaults.set("1.2.3", forKey: "latestKnownVersion")
-    XCTAssertEqual(makeChecker(defaults: defaults).latestVersion, "1.2.3")
+    defaults.set("1.2.3", forKey: "offeredCaskVersion")
+    XCTAssertEqual(makeChecker(defaults: defaults).offeredVersion, "1.2.3")
   }
 
-  /// A check asks GitHub's API for the repository's latest release, as JSON, naming itself.
-  func testCheckAsksGitHubForTheLatestRelease() async throws {
+  /// A check asks GitHub's API for the cask on the tap's `main` branch, as the raw file, naming itself.
+  func testCheckAsksGitHubForTheTapsCask() async throws {
     let asked = Box<URLRequest?>(nil)
     let checker = makeChecker(answering: { request in
       asked.value = request
-      return releaseAnswer("v1.0.5")(request)
+      return caskAnswer("1.0.5")(request)
     })
     await checker.check()
     let request = try XCTUnwrap(asked.value, "a due check asks")
-    XCTAssertEqual(request.url?.absoluteString, "https://api.github.com/repos/MilosRandelovic/tokenration/releases/latest")
-    XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/vnd.github+json")
+    XCTAssertEqual(
+      request.url?.absoluteString,
+      "https://api.github.com/repos/MilosRandelovic/homebrew-tokenration/contents/Casks/tokenration.rb?ref=main")
+    XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/vnd.github.raw+json")
     XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "TokenRation")
   }
 
@@ -167,7 +235,7 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
     XCTAssertTrue(checker.isDue)
   }
 
-  /// A refusal, a rate limit or no release yet, says so with its status and stays due.
+  /// A refusal, a rate limit or a cask that moved, says so with its status and stays due.
   func testRefusedCheckIsLoggedAndStaysDue() async {
     let logged = Box<[String]>([])
     let checker = makeChecker(answering: StubURLProtocol.respond(403), logged: logged)
@@ -176,49 +244,94 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
     XCTAssertTrue(checker.isDue)
   }
 
-  /// A 200 whose body is not a release says it could not read one rather than naming the status as the
-  /// failure, and stays due, with no version recorded and nothing announced.
-  func testUnreadableReleaseIsLoggedAndStaysDue() async {
+  /// A 200 whose body is text but offers no version, as GitHub's JSON wrapping would be, says it could not read the cask
+  /// rather than naming the status as the failure, and spaces the next check, with no version recorded and nothing announced.
+  func testUnreadableCaskIsLoggedAndSpacesTheNextCheck() async {
     let logged = Box<[String]>([])
     let notifier = StubNotifier(status: .authorized)
     let checker = makeChecker(answering: StubURLProtocol.respond(200, body: "{}"), notifier: notifier, logged: logged)
     await checker.check()
-    XCTAssertEqual(logged.value, ["[update] check failed: unreadable release"])
-    XCTAssertTrue(checker.isDue)
-    XCTAssertNil(checker.latestVersion)
+    XCTAssertEqual(logged.value, ["[update] check failed: unreadable cask"])
+    XCTAssertFalse(checker.isDue)
+    XCTAssertNil(checker.offeredVersion)
     XCTAssertEqual(notifier.posted, [])
   }
 
-  /// The running version being the latest is recorded and spaces the next check, and the user is told
-  /// nothing.
-  func testCurrentReleaseIsRecordedQuietly() async {
+  /// A cask that was fetched but could not be read spaces the next check as a read one does, since it changes only when the
+  /// tap's cask is edited: a second check within the gap, as the next panel open makes, asks GitHub nothing.
+  func testAnUnreadableCaskIsNotAskedForAgainWithinTheGap() async {
+    let asked = Box(0)
+    let checker = makeChecker(answering: { request in
+      asked.value += 1
+      return StubURLProtocol.respond(200, body: "{}")(request)
+    })
+    await checker.check()
+    XCTAssertFalse(checker.isDue)
+    await checker.check()
+    XCTAssertEqual(asked.value, 1, "a check within the gap must not ask GitHub again")
+  }
+
+  /// A check reads the cask through `caskVersion(in:)`: a cask with two `version` lines, which a reader taking the first would
+  /// read as offering 1.2.1, offers nothing, so the check logs it as unreadable, spaces the next check and announces nothing.
+  func testACaskThatCaskVersionRefusesIsLoggedAndSpacesTheNextCheck() async {
     let logged = Box<[String]>([])
     let notifier = StubNotifier(status: .authorized)
-    let checker = makeChecker(answering: releaseAnswer("v1.0.5"), notifier: notifier, logged: logged)
+    let versionLine = #"  version "1.2.1""#
+    let twice = tapCask.replacingOccurrences(of: versionLine, with: versionLine + "\n" + versionLine)
+    let checker = makeChecker(answering: StubURLProtocol.respond(200, body: twice), notifier: notifier, logged: logged)
     await checker.check()
-    XCTAssertEqual(logged.value, ["[update] 1.0.5 is current (latest 1.0.5)"])
-    XCTAssertEqual(checker.latestVersion, "1.0.5", "the tag's v is dropped")
-    XCTAssertFalse(checker.isDue, "a successful check spaces the next one")
-    XCTAssertFalse(checker.updateAvailable)
+    XCTAssertEqual(logged.value, ["[update] check failed: unreadable cask"])
+    XCTAssertFalse(checker.isDue)
+    XCTAssertNil(checker.offeredVersion)
     XCTAssertEqual(notifier.posted, [])
   }
 
-  /// A newer release is announced once per version, naming it and the command that installs it:
-  /// announcing it on every check would train the user to ignore it, so the announcement is remembered
-  /// across checks.
-  func testNewerReleaseIsAnnouncedOncePerVersion() async {
+  /// A 200 whose body is not UTF-8 text is a cask the check cannot read either, even where its bytes hold a version line.
+  func testACaskThatIsNotTextIsLoggedAndSpacesTheNextCheck() async {
+    let logged = Box<[String]>([])
+    let bytes = Data(caskOffering("1.0.6").utf8) + Data([0xFF, 0xFE])
+    let checker = makeChecker(
+      answering: { request in
+        .success((HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!, bytes))
+      }, logged: logged)
+    await checker.check()
+    XCTAssertEqual(logged.value, ["[update] check failed: unreadable cask"])
+    XCTAssertFalse(checker.isDue)
+    XCTAssertNil(checker.offeredVersion)
+  }
+
+  /// The running version being the one the cask offers is recorded and spaces the next check, and the user is told
+  /// nothing.
+  func testCurrentVersionIsRecordedQuietly() async {
+    let logged = Box<[String]>([])
+    let notifier = StubNotifier(status: .authorized)
+    let checker = makeChecker(answering: caskAnswer("1.0.5"), notifier: notifier, logged: logged)
+    await checker.check()
+    XCTAssertEqual(logged.value, ["[update] 1.0.5 is current (cask 1.0.5)"])
+    XCTAssertEqual(checker.offeredVersion, "1.0.5")
+    XCTAssertFalse(checker.isDue, "a successful check spaces the next one")
+    XCTAssertNil(checker.availableUpdate)
+    XCTAssertEqual(notifier.posted, [])
+  }
+
+  /// A newer version in the cask is announced once per version, naming it and the commands that install it, `brew update`
+  /// first because `brew upgrade` refreshes taps only once a day by default: announcing it on every check would train the user to
+  /// ignore it, so the announcement is remembered across checks.
+  func testNewerVersionIsAnnouncedOncePerVersion() async {
     let defaults = makeDefaults()
     let logged = Box<[String]>([])
     let notifier = StubNotifier(status: .authorized)
-    let checker = makeChecker(defaults: defaults, answering: releaseAnswer("v1.0.6"), notifier: notifier, logged: logged)
+    let checker = makeChecker(defaults: defaults, answering: caskAnswer("1.0.6"), notifier: notifier, logged: logged)
     await checker.check()
     defaults.removeObject(forKey: UpdateChecker.lastCheckKey)
     await checker.check()
     XCTAssertEqual(notifier.posted, ["update-1.0.6"])
+    XCTAssertEqual(UpdateChecker.installCommands, ["brew update", "brew upgrade tokenration"])
     XCTAssertEqual(
-      notifier.messages, [StubNotifier.Message(title: "TokenRation 1.0.6 is available", body: "Run brew upgrade tokenration to update.")])
+      notifier.messages,
+      [StubNotifier.Message(title: "TokenRation 1.0.6 is available", body: "Run brew update, then brew upgrade tokenration.")])
     XCTAssertEqual(notifier.delivered.value.map(\.isImmediate), [true], "shown at once")
-    XCTAssertTrue(checker.updateAvailable)
+    XCTAssertEqual(checker.availableUpdate?.version, "1.0.6")
     XCTAssertEqual(logged.value, ["[update] 1.0.6 available (running 1.0.5)", "[update] 1.0.6 available (running 1.0.5)"])
   }
 
@@ -228,7 +341,7 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
     let defaults = makeDefaults()
     let logged = Box<[String]>([])
     let notifier = StubNotifier(status: .denied)
-    let checker = makeChecker(defaults: defaults, answering: releaseAnswer("v1.0.6"), notifier: notifier, logged: logged)
+    let checker = makeChecker(defaults: defaults, answering: caskAnswer("1.0.6"), notifier: notifier, logged: logged)
     await checker.check()
     defaults.removeObject(forKey: UpdateChecker.lastCheckKey)
     await checker.check()
@@ -236,10 +349,10 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
     XCTAssertEqual(logged.value.filter { $0.contains("notifications not permitted") }.count, 1, "logged: \(logged.value)")
   }
 
-  /// Provisional permission, which delivers quietly, is permission: the release is announced.
+  /// Provisional permission, which delivers quietly, is permission: the version is announced.
   func testProvisionalPermissionAnnounces() async {
     let notifier = StubNotifier(status: .provisional)
-    await makeChecker(answering: releaseAnswer("v1.0.6"), notifier: notifier).check()
+    await makeChecker(answering: caskAnswer("1.0.6"), notifier: notifier).check()
     XCTAssertEqual(notifier.posted, ["update-1.0.6"])
   }
 
@@ -247,7 +360,7 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
   /// announcement on a fresh install is not dropped while the launch prompt is still unanswered.
   func testUndecidedPermissionIsAskedForBeforeAnnouncing() async {
     let notifier = StubNotifier(status: .notDetermined, statusOnceAsked: .authorized)
-    await makeChecker(answering: releaseAnswer("v1.0.6"), notifier: notifier).check()
+    await makeChecker(answering: caskAnswer("1.0.6"), notifier: notifier).check()
     XCTAssertEqual(notifier.requests.value, 1)
     XCTAssertEqual(notifier.requestedOptions.value, [[.alert, .sound]], "the alert an announcement is shown in, with its sound")
     XCTAssertEqual(notifier.posted, ["update-1.0.6"], "permission granted when asked is used at once")
@@ -260,7 +373,7 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
     let logged = Box<[String]>([])
     let notifier = StubNotifier(status: .authorized)
     notifier.postFailure.value = PostFailed()
-    let checker = makeChecker(defaults: defaults, answering: releaseAnswer("v1.0.6"), notifier: notifier, logged: logged)
+    let checker = makeChecker(defaults: defaults, answering: caskAnswer("1.0.6"), notifier: notifier, logged: logged)
     await checker.check()
     XCTAssertEqual(notifier.posted, [])
     XCTAssertTrue(logged.value.contains("[update] could not post notification: center unavailable"), "logged: \(logged.value)")
@@ -270,7 +383,7 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
     XCTAssertEqual(notifier.posted, ["update-1.0.6"], "a failed announcement is made again at the next check")
   }
 
-  /// Launch asks for notification permission, so the prompt is answered before a release lands.
+  /// Launch asks for notification permission, so the prompt is answered before a cask update lands.
   func testStartAsksForNotificationPermission() async throws {
     let notifier = StubNotifier(status: .notDetermined)
     let checker = makeChecker(defaults: checkedJustNow(), notifier: notifier)
@@ -307,18 +420,51 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
     XCTAssertEqual(notifier.requests.value, 0)
   }
 
-  /// A relaunch on the same defaults restores the latest version before any check and does not announce
+  /// A relaunch on the same defaults restores the version the cask offered before any check and does not announce
   /// a version already announced.
-  func testRelaunchKeepsTheLatestVersionAndTheAnnouncement() async {
+  func testRelaunchKeepsTheOfferedVersionAndTheAnnouncement() async {
     let defaults = makeDefaults()
     let notifier = StubNotifier(status: .authorized)
-    await makeChecker(defaults: defaults, answering: releaseAnswer("v1.0.6"), notifier: notifier).check()
+    await makeChecker(defaults: defaults, answering: caskAnswer("1.0.6"), notifier: notifier).check()
     defaults.removeObject(forKey: UpdateChecker.lastCheckKey)
-    let relaunched = makeChecker(defaults: defaults, answering: releaseAnswer("v1.0.6"), notifier: notifier)
-    XCTAssertEqual(relaunched.latestVersion, "1.0.6")
-    XCTAssertTrue(relaunched.updateAvailable)
+    let relaunched = makeChecker(defaults: defaults, answering: caskAnswer("1.0.6"), notifier: notifier)
+    XCTAssertEqual(relaunched.offeredVersion, "1.0.6")
+    XCTAssertEqual(relaunched.availableUpdate?.version, "1.0.6")
     await relaunched.check()
     XCTAssertEqual(notifier.posted, ["update-1.0.6"], "a version announced before the relaunch is not announced again")
+  }
+
+  /// What a build up to 1.2.1 recorded once it had announced a release, a check moments ago, the release's version and the
+  /// version announced, is removed at init. The check reads only keys of its own, so the first check of a new build runs at
+  /// once, and a version announced from its release, perhaps before the cask offered it, is announced once more now that it does.
+  func testLegacyKeysOfEarlierBuildsAreRemoved() async {
+    let defaults = makeDefaults()
+    defaults.set(Date(), forKey: "lastUpdateCheck")
+    defaults.set("1.0.6", forKey: "latestKnownVersion")
+    defaults.set("1.0.6", forKey: "notifiedVersion")
+    let notifier = StubNotifier(status: .authorized)
+    let checker = makeChecker(defaults: defaults, answering: caskAnswer("1.0.6"), notifier: notifier)
+    XCTAssertNil(checker.offeredVersion)
+    XCTAssertTrue(checker.isDue)
+    for key in ["lastUpdateCheck", "latestKnownVersion", "notifiedVersion"] { XCTAssertNil(defaults.object(forKey: key), key) }
+    await checker.check()
+    XCTAssertEqual(checker.availableUpdate?.version, "1.0.6")
+    XCTAssertEqual(notifier.posted, ["update-1.0.6"], "the version the cask offers is announced from the cask")
+  }
+
+  /// What a build up to 1.2.1 recorded when it had announced nothing (the release was current, notifications were not
+  /// permitted, or the post failed), a check moments ago and the release's version, is removed the same way.
+  func testLegacyKeysWithoutAnAnnouncementAreRemoved() async {
+    let defaults = makeDefaults()
+    defaults.set(Date(), forKey: "lastUpdateCheck")
+    defaults.set("1.0.6", forKey: "latestKnownVersion")
+    let notifier = StubNotifier(status: .authorized)
+    let checker = makeChecker(defaults: defaults, answering: caskAnswer("1.0.6"), notifier: notifier)
+    XCTAssertNil(checker.offeredVersion)
+    XCTAssertTrue(checker.isDue)
+    for key in ["lastUpdateCheck", "latestKnownVersion"] { XCTAssertNil(defaults.object(forKey: key), key) }
+    await checker.check()
+    XCTAssertEqual(notifier.posted, ["update-1.0.6"], "the version the cask offers is announced from the cask")
   }
 
   /// An unbundled build has no version to compare, so it never asks.
@@ -327,7 +473,7 @@ private func releaseAnswer(_ tag: String) -> StubURLProtocol.Handler { StubURLPr
     let checker = makeChecker(
       answering: { request in
         asked.value += 1
-        return releaseAnswer("v1.0.6")(request)
+        return caskAnswer("1.0.6")(request)
       }, currentVersion: nil)
     await checker.check()
     XCTAssertEqual(asked.value, 0)
