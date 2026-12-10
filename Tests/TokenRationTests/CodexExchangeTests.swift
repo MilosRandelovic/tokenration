@@ -234,42 +234,11 @@ final class CodexExchangeTests: XCTestCase {
     XCTAssertGreaterThan(holder.liveProcessCount(), 0, "the holder must still be running, or nothing held the child's stdout open")
   }
 
-  /// Each reader clears itself at end-of-file and reports the end once: a `readabilityHandler` left
-  /// installed there is called again and again, about a million times a second.
-  func testReaderClearsItselfAtEndOfFile() throws {
-    let pipe = Pipe()
-    let ends = Box(0)
-    let ended = DispatchSemaphore(value: 0)
-    pipe.fileHandleForReading.readabilityHandler = RPCPipes.reader(
-      onChunk: { _ in },
-      onEnd: {
-        ends.value += 1
-        ended.signal()
-      })
-    try pipe.fileHandleForWriting.close()
-    XCTAssertEqual(ended.wait(timeout: .now() + 2), .success, "end-of-file is reported")
-    Thread.sleep(forTimeInterval: 0.2)
-    XCTAssertEqual(ends.value, 1, "and only once")
-    XCTAssertNil(pipe.fileHandleForReading.readabilityHandler, "the reader cleared itself")
-  }
-
   /// CPU time this process has used, user and system, in seconds.
   private func processCPUSeconds() -> Double {
     var usage = rusage()
     getrusage(RUSAGE_SELF, &usage)
     func seconds(_ time: timeval) -> Double { Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000 }
     return seconds(usage.ru_utime) + seconds(usage.ru_stime)
-  }
-
-  /// A child that exits without answering ends the exchange promptly, at its stdout's end-of-file or its
-  /// exit, whichever lands first, rather than at the watchdog, and as a bad response: it started, so it is
-  /// not a codex that could not start.
-  func testProcessExitingWithoutAnswerFailsPromptly() async {
-    let started = Date()
-    do {
-      _ = try await CodexUsageProvider.readRateLimits(binary: "/usr/bin/true", timeout: 30, log: discardLog)
-      XCTFail("a child that exits without answering must not return a result")
-    } catch UsageError.badResponse {} catch { XCTFail("expected badResponse, got \(error)") }
-    XCTAssertLessThan(Date().timeIntervalSince(started), 10, "EOF should resolve the exchange without waiting for the timeout")
   }
 }

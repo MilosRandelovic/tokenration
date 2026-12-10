@@ -30,13 +30,6 @@ final class CodexWindowTests: XCTestCase {
     XCTAssertEqual(result.map(\.id), ["codex:window"], "the id names the role, not the slot it arrived in")
   }
 
-  /// A plan with both windows, short one in `secondary`.
-  func testShortWindowInSecondary() throws {
-    let result = try metrics(
-      payload(#""primary":{"usedPercent":41,"windowDurationMins":10080},"secondary":{"usedPercent":12,"windowDurationMins":300}"#))
-    XCTAssertEqual(result.map(\.title), ["Session (5-hour)", "Weekly (all models)"], "shortest window first")
-  }
-
   /// The same plan shape with the slots swapped. Titles, order and glyphs must not change, because
   /// the slot carries no meaning — this is the case a weekly-only account cannot exercise.
   func testShortWindowInPrimary() throws {

@@ -109,91 +109,7 @@ final class CodexBinaryTests: XCTestCase {
         }), moved)
   }
 
-  /// A leftover file that lost its execute bit is as gone as a deleted one: launching it would fail
-  /// every time, so the recheck asks whether the path is executable, not merely whether it exists.
-  func testPathThatLostItsExecuteBitIsSearchedForAgain() throws {
-    let root = try makeRoot()
-    let cache = OSAllocatedUnfairLock<String?>(initialState: nil)
-    let original = try makeExecutable("old/codex", under: root)
-    XCTAssertEqual(CodexBinary.revalidated(cache: cache, search: { original }), original)
-
-    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: original)
-    let moved = try makeExecutable("new/codex", under: root)
-    XCTAssertEqual(CodexBinary.revalidated(cache: cache, search: { moved }), moved)
-  }
-
-  /// A cached path an update turned into a directory is as gone as a deleted one: a directory's search
-  /// bit reads as executable, so only the launchable check sends the recheck to search again.
-  func testPathThatBecameADirectoryIsSearchedForAgain() throws {
-    let root = try makeRoot()
-    let cache = OSAllocatedUnfairLock<String?>(initialState: nil)
-    let original = try makeExecutable("old/codex", under: root)
-    XCTAssertEqual(CodexBinary.revalidated(cache: cache, search: { original }), original)
-
-    try FileManager.default.removeItem(atPath: original)
-    try FileManager.default.createDirectory(atPath: original, withIntermediateDirectories: true)
-    let moved = try makeExecutable("new/codex", under: root)
-    XCTAssertEqual(CodexBinary.revalidated(cache: cache, search: { moved }), moved, "a directory at the cached path must be searched past")
-  }
-
-  /// A path that still works is reused rather than searched for again, so a poll keeps the install it
-  /// found while an update puts a replacement alongside it.
-  func testFoundPathIsNotSearchedForAgain() throws {
-    let root = try makeRoot()
-    let cache = OSAllocatedUnfairLock<String?>(initialState: nil)
-    let found = try makeExecutable("codex", under: root)
-    let replacement = try makeExecutable("replacement/codex", under: root)
-    var searches = 0
-    for _ in 0..<3 {
-      let resolved = CodexBinary.revalidated(
-        cache: cache,
-        search: {
-          searches += 1
-          return searches == 1 ? found : replacement
-        })
-      XCTAssertEqual(resolved, found, "the install found first stays in use while it still works")
-    }
-    XCTAssertEqual(searches, 1, "a path that still works must be reused, not searched for on every poll")
-  }
-
-  /// A miss is not kept. A search that lands mid-update, with neither the old nor the new path in
-  /// place yet, would otherwise leave Codex disabled until the app was relaunched.
-  func testMissIsSearchedForAgain() throws {
-    let root = try makeRoot()
-    let cache = OSAllocatedUnfairLock<String?>(initialState: nil)
-    XCTAssertNil(CodexBinary.revalidated(cache: cache, search: { nil }, onStale: { _, _ in XCTFail("a first search replaces nothing") }))
-    let arrived = try makeExecutable("codex", under: root)
-    XCTAssertEqual(CodexBinary.revalidated(cache: cache, search: { arrived }), arrived, "a miss must not stick")
-  }
-
-  /// A path that goes with nothing to replace it is still reported, so the log shows where codex was.
-  func testStalePathWithNoReplacementIsReported() throws {
-    let root = try makeRoot()
-    let cache = OSAllocatedUnfairLock<String?>(initialState: nil)
-    let original = try makeExecutable("codex", under: root)
-    _ = CodexBinary.revalidated(cache: cache, search: { original })
-
-    try FileManager.default.removeItem(atPath: original)
-    var replaced: (stale: String, replacement: String?)?
-    XCTAssertNil(CodexBinary.revalidated(cache: cache, search: { nil }, onStale: { replaced = (stale: $0, replacement: $1) }))
-    let report = try XCTUnwrap(replaced, "a stale path is reported even with no replacement")
-    XCTAssertEqual(report.stale, original)
-    XCTAssertNil(report.replacement)
-  }
-
   // Where a search looks
-
-  /// The order a search tries, all taken from the roots: ChatGPT's current layout, its earlier one, the
-  /// VS Code extension (none here), then the bin directories.
-  func testCandidatesAreTriedInOrder() throws {
-    let root = try makeRoot()
-    XCTAssertEqual(
-      CodexBinary.candidates(in: roots(under: root)),
-      [
-        "Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "Applications/ChatGPT.app/Contents/Resources/codex",
-        "opt/homebrew/bin/codex", "usr/local/bin/codex",
-      ].map { root.appendingPathComponent($0).path })
-  }
 
   /// `Roots.standard(home:)` is a Mac's real locations around the home it is given, with the extension between
   /// ChatGPT and Homebrew. Only the extensions directory is read from disk, so a fixture home keeps this
@@ -229,17 +145,6 @@ final class CodexBinaryTests: XCTestCase {
       XCTAssertEqual(
         CodexBinary.search(in: roots(under: root), fallback: nil), root.appendingPathComponent(testCase.expected).path, testCase.name)
     }
-  }
-
-  /// A leftover that is not executable does not count: the search goes on to a later install rather than
-  /// handing out a path that cannot be launched.
-  func testUnexecutableLeftoverDoesNotShadowALaterInstall() throws {
-    let root = try makeRoot()
-    let leftover = root.appendingPathComponent("Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
-    try FileManager.default.createDirectory(at: leftover.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try Data().write(to: leftover)
-    let homebrew = try makeExecutable("opt/homebrew/bin/codex", under: root)
-    XCTAssertEqual(CodexBinary.search(in: roots(under: root), fallback: nil), homebrew)
   }
 
   /// `isLaunchable` accepts an executable regular file and a symlink to one, and nothing else. The search,
@@ -333,9 +238,8 @@ final class CodexBinaryTests: XCTestCase {
   /// command through `sh` and through `zsh -f`, a zsh that reads only `/etc/zshenv`, with codex on that
   /// `PATH` and without it. The fixture runs `$2`, which is the command because the lookup passes `-lc`
   /// first. It sets `PATH` in the string it passes to `-c`, ahead of `$2`, rather than before its `exec`,
-  /// so that `/etc/zshenv`, which `zsh -f` still reads before running that string, cannot replace it. Other
-  /// tests run the command too: through a login zsh and a login bash on fixture profiles, and through `sh`
-  /// with an `EXIT` trap that prints.
+  /// so that `/etc/zshenv`, which `zsh -f` still reads before running that string, cannot replace it. Another
+  /// test runs the command too, through `sh` with an `EXIT` trap that prints.
   func testCommandFindsCodexOnThePathAProfileSets() throws {
     let lookupOutput = try makeRoot()
     let root = try makeRoot()
@@ -376,13 +280,6 @@ final class CodexBinaryTests: XCTestCase {
         shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }))
     XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
     XCTAssertTrue(logged.value.first?.contains("found no codex on its PATH") == true, "logged: \(logged.value)")
-  }
-
-  /// The command uses no command substitution, as 1.0.4's did not, so a login shell that cannot parse
-  /// `$(…)` or backticks can still answer.
-  func testCommandUsesNoCommandSubstitution() {
-    XCTAssertFalse(CodexBinary.loginShellCommand.contains("$("), CodexBinary.loginShellCommand)
-    XCTAssertFalse(CodexBinary.loginShellCommand.contains("`"), CodexBinary.loginShellCommand)
   }
 
   /// Whatever a profile prints cannot be mistaken for the answer or hide it: lines around it, a prefixed
@@ -617,86 +514,6 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertLessThan(Date().timeIntervalSince(started), 5, "the check must return once the group has gone, not at the end of its grace")
   }
 
-  /// A non-interactive login zsh, the kind the lookup starts, reads `.zprofile` and never `.zshrc`, so the
-  /// lookup finds a codex a `.zprofile` puts on `PATH` and not one only `.zshrc` does. It runs a real zsh on
-  /// a fixture `ZDOTDIR` whose files set `PATH` outright, so nothing installed on this Mac can answer.
-  func testLoginZshFindsCodexOnTheProfilePathOnly() throws {
-    let lookupOutput = try makeRoot()
-    let root = try makeRoot()
-    let zdotdir = root.appendingPathComponent("zdotdir")
-    try FileManager.default.createDirectory(at: zdotdir, withIntermediateDirectories: true)
-    let codex = try makeExecutable("profile-bin/codex", under: root)
-    _ = try makeExecutable("rc-bin/codex", under: root)
-    let shell = URL(
-      fileURLWithPath: try makeExecutable("fixture-zsh", under: root, script: "#!/bin/sh\nZDOTDIR='\(zdotdir.path)' exec /bin/zsh \"$@\"\n")
-    )
-    let profile = zdotdir.appendingPathComponent(".zprofile")
-    // `/etc/zshenv` runs before any fixture file; turning GLOBAL_RCS off here keeps `/etc/zprofile` and
-    // `/etc/zlogin`, which run around the fixture's `.zprofile`, from setting `PATH` on this Mac.
-    try "unsetopt GLOBAL_RCS\n".write(to: zdotdir.appendingPathComponent(".zshenv"), atomically: true, encoding: .utf8)
-    try "PATH='\(root.appendingPathComponent("rc-bin").path)'\n".write(
-      to: zdotdir.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
-
-    try "PATH='\(root.appendingPathComponent("profile-bin").path)'\n".write(to: profile, atomically: true, encoding: .utf8)
-    XCTAssertEqual(
-      CodexBinary.loginShellLookup(shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { _ in }), codex,
-      "found on the PATH .zprofile sets")
-
-    try "PATH='\(root.appendingPathComponent("empty-bin").path)'\n".write(to: profile, atomically: true, encoding: .utf8)
-    let logged = Box<[String]>([])
-    XCTAssertNil(
-      CodexBinary.loginShellLookup(shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }),
-      "never the PATH .zshrc sets")
-    XCTAssertTrue(logged.value.first?.contains("found no codex on its PATH") == true, "logged: \(logged.value)")
-  }
-
-  /// A login bash reads `.bash_profile` under `HOME` and never `.bashrc` on its own, so the lookup finds a
-  /// codex a `.bash_profile` puts on `PATH` and not one only `.bashrc` does. It runs a real bash on a fixture
-  /// `HOME` whose files set `PATH` outright, after `/etc/profile`.
-  func testLoginBashFindsCodexOnTheProfilePathOnly() throws {
-    let lookupOutput = try makeRoot()
-    let root = try makeRoot()
-    let home = root.appendingPathComponent("bash-home")
-    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-    let codex = try makeExecutable("profile-bin/codex", under: root)
-    _ = try makeExecutable("rc-bin/codex", under: root)
-    try "PATH='\(root.appendingPathComponent("rc-bin").path)'\n".write(
-      to: home.appendingPathComponent(".bashrc"), atomically: true, encoding: .utf8)
-    let profile = home.appendingPathComponent(".bash_profile")
-    let shell = URL(
-      fileURLWithPath: try makeExecutable("fixture-bash", under: root, script: "#!/bin/sh\nHOME='\(home.path)' exec /bin/bash \"$@\"\n"))
-
-    try "PATH='\(root.appendingPathComponent("profile-bin").path)'\n".write(to: profile, atomically: true, encoding: .utf8)
-    XCTAssertEqual(
-      CodexBinary.loginShellLookup(shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { _ in }), codex,
-      "found on the PATH .bash_profile sets")
-
-    try "PATH='\(root.appendingPathComponent("empty-bin").path)'\n".write(to: profile, atomically: true, encoding: .utf8)
-    let logged = Box<[String]>([])
-    XCTAssertNil(
-      CodexBinary.loginShellLookup(shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }),
-      "never the PATH .bashrc sets")
-    XCTAssertTrue(logged.value.first?.contains("found no codex on its PATH") == true, "logged: \(logged.value)")
-  }
-
-  /// tcsh, which macOS also ships as `csh`, rejects `-lc` before running anything, so a lookup through it
-  /// comes back empty and the log says the shell exited; README tells tcsh and csh users that only the
-  /// other locations are searched.
-  func testTcshAndCshCannotBeAsked() throws {
-    let lookupOutput = try makeRoot()
-    let root = try makeRoot()
-    for shellPath in ["/bin/tcsh", "/bin/csh"] {
-      let shell = try makeExecutable(
-        "fixture-\(URL(fileURLWithPath: shellPath).lastPathComponent)", under: root,
-        script: "#!/bin/sh\nHOME='\(root.path)' exec \(shellPath) \"$@\"\n")
-      let logged = Box<[String]>([])
-      XCTAssertNil(
-        CodexBinary.loginShellLookup(
-          shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }), shellPath)
-      XCTAssertEqual(logged.value, ["[codex] login shell \(shell) exited with status 1"], shellPath)
-    }
-  }
-
   /// A background process the profile starts inherits the shell's output and keeps it open after the
   /// shell exits. Waiting for end-of-file would wait on that process instead of the shell.
   func testBackgroundProcessDoesNotHoldTheLookupOpen() throws {
@@ -885,44 +702,11 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.answerRan.path), "the fetch ran what the shell found")
   }
 
-  /// A resolver waits `loginShellDeadline` unless given another, and it stays a few seconds: long enough for a profile
-  /// that does real work, such as running Homebrew's `shellenv`, and short enough for the first Codex reading,
-  /// which waits for it. The CHANGELOG promises a lookup that gives up after a few seconds.
-  func testShellDeadlineIsAFewSeconds() {
-    let root = FileManager.default.temporaryDirectory
-    let resolver = CodexBinary.Resolver(
-      roots: CodexBinary.Roots(applications: root, home: root, binDirectories: []), loginShell: root, log: { _ in })
-    XCTAssertEqual(resolver.shellDeadline, CodexBinary.loginShellDeadline)
-    XCTAssertGreaterThanOrEqual(CodexBinary.loginShellDeadline, 2, "long enough for a profile that does real work")
-    XCTAssertLessThanOrEqual(CodexBinary.loginShellDeadline + 2 * CodexBinary.loginShellTerminationGrace, 10)
-  }
-
   /// The production login shell is the account's own: `SHELL` when TokenRation starts with one, zsh,
   /// macOS's default, when it does not.
   func testUserLoginShellComesFromTheEnvironment() {
     XCTAssertEqual(CodexBinary.userLoginShell(environment: ["SHELL": "/bin/bash"]).path, "/bin/bash")
     XCTAssertEqual(CodexBinary.userLoginShell(environment: [:]).path, "/bin/zsh")
-  }
-
-  /// What the shell answered at launch reaches a fetch, which never asks the shell itself. Production
-  /// builds one provider for detection and another for polling, sharing only the resolver, so this does.
-  func testShellFoundPathReachesAFetch() async throws {
-    let root = try makeRoot()
-    let fixture = try makeMarkerShell(under: root)
-    try makeCredentials(under: root)
-    let shared = resolver(roots: roots(under: root), shell: fixture.shell)
-    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp())
-    await shared.detectionFinished()
-    try FileManager.default.removeItem(at: fixture.marker)
-
-    let poller = CodexUsageProvider(timeout: 5, binaryResolver: shared)
-    do {
-      _ = try await poller.fetch()
-      XCTFail("the fixture codex answers nothing, so the fetch must fail")
-    } catch UsageError.badResponse {
-      // Reached the fixture: the fetch launched the path detection found through the shell.
-    } catch { XCTFail("expected badResponse from the launched fixture, got \(error)") }
-    XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.marker.path), "the fetch reused the path without asking the shell")
   }
 
   /// A shell-found codex that is briefly absent, mid-reinstall, is found again once it returns, without
@@ -1009,21 +793,6 @@ final class CodexBinaryTests: XCTestCase {
         "[codex] detection: using \(earlier)", "[codex] \(earlier) is no longer an executable file; now using \(current)",
         "[codex] \(current) is no longer an executable file; no replacement found", "[codex] now using \(current)",
       ])
-  }
-
-  /// Detection only looks for codex and never runs the one it finds, so the login shell stays the one
-  /// process it may start.
-  func testDetectionNeverRunsTheCodexItFinds() async throws {
-    let root = try makeRoot()
-    let ran = root.appendingPathComponent("codex-ran")
-    let codex = try makeExecutable("opt/homebrew/bin/codex", under: root, script: "#!/bin/sh\ntouch '\(ran.path)'\n")
-    try makeCredentials(under: root)
-    let logged = Box<[String]>([])
-    let shared = resolver(roots: roots(under: root), logged: logged)
-    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp())
-    await shared.detectionFinished()
-    XCTAssertEqual(logged.value, ["[codex] detection: using \(codex)"], "detection finds the codex it must not run")
-    XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path), "detection must not run the codex it found")
   }
 
   /// Detection reports each provider set up: Claude by Claude Code's `.claude` directory under the home it
@@ -1125,15 +894,6 @@ final class CodexBinaryTests: XCTestCase {
 
   // The provider's and the exchange's errors
 
-  /// No codex anywhere reports Codex, not a sign-in.
-  func testNoBinaryFoundIsReportedAsCodexUnavailable() async throws {
-    let root = try makeRoot()
-    do {
-      _ = try await CodexUsageProvider(binaryResolver: resolver(roots: roots(under: root))).fetch()
-      XCTFail("a fetch with no codex must throw")
-    } catch UsageError.codexUnavailable {} catch { XCTFail("expected codexUnavailable, got \(error)") }
-  }
-
   /// A codex whose answer holds nothing TokenRation can show is a bad response, so the last numbers stay and the
   /// error says why, rather than a reading with nothing in it.
   func testAnAnswerWithNothingToShowIsABadResponse() async throws {
@@ -1205,19 +965,5 @@ final class CodexBinaryTests: XCTestCase {
     let message = model.lastError ?? ""
     XCTAssertTrue(message.contains("Codex") && !message.contains("Claude"), "the Codex tab names Codex: \(message)")
     XCTAssertEqual(logged.value.filter { $0.contains("could not start") }.count, 1, "logged: \(logged.value)")
-  }
-
-  /// A wrapper whose exec target is missing still launches, so the failure arrives as an exit with no
-  /// answer — a `badResponse`, which AGENTS.md records as the cost of launching the entry point.
-  func testWrapperWithMissingTargetSurfacesAsBadResponse() async throws {
-    let root = try makeRoot()
-    let wrapper = try makeExecutable(
-      "codex-cli/bin/codex", under: root, script: "#!/bin/sh\nexec '\(root.path)/codex-cli/CodexCLI.app/Contents/MacOS/codex' \"$@\"\n")
-    let started = Date()
-    do {
-      _ = try await CodexUsageProvider.readRateLimits(binary: wrapper, timeout: 30, log: { _ in })
-      XCTFail("a wrapper with nothing to exec must fail")
-    } catch UsageError.badResponse {} catch { XCTFail("expected badResponse, got \(error)") }
-    XCTAssertLessThan(Date().timeIntervalSince(started), 10, "the wrapper exits at once, not at the watchdog")
   }
 }

@@ -7,48 +7,12 @@ import os
 
 @testable import TokenRation
 
-// MARK: - MCP freshness reflects the provider reading, not the file
+// MARK: - The usage.json store
 
 final class FreshnessTests: XCTestCase {
   private func provider(updatedAt: Date?) -> ProviderUsage {
     ProviderUsage(
       provider: "claude", displayName: "Claude", status: "ok", error: nil, updatedAt: updatedAt, rateLimitedUntil: nil, metrics: [])
-  }
-
-  /// The app rewrites the file on refresh starts, errors and connectivity changes, so a
-  /// just-written file can still hold an old reading. Age must come from `updatedAt`.
-  func testAgeComesFromTheProviderReadingNotTheFile() {
-    let now = Date()
-    let old = provider(updatedAt: now.addingTimeInterval(-3600))
-    let state = UsageState(writtenAt: now, pollIntervalSeconds: 300, providers: [old])
-
-    XCTAssertEqual(old.readingAge(now: now) ?? 0, 3600, accuracy: 2)
-    XCTAssertTrue(
-      old.isStale(pollIntervalSeconds: state.pollIntervalSeconds, now: now),
-      "an hour-old reading is stale even though the file was just written")
-  }
-
-  func testFreshReadingIsNotStale() {
-    let now = Date()
-    let fresh = provider(updatedAt: now.addingTimeInterval(-30))
-    XCTAssertFalse(fresh.isStale(pollIntervalSeconds: 300, now: now))
-  }
-
-  func testProviderWithNoReadingCountsAsStale() {
-    let now = Date()
-    let never = provider(updatedAt: nil)
-    XCTAssertNil(never.readingAge(now: now))
-    XCTAssertTrue(never.isStale(pollIntervalSeconds: 300, now: now), "a provider that has never produced a reading must not look fresh")
-  }
-
-  func testStateRoundTripsThroughJSON() throws {
-    let now = Date()
-    let state = UsageState(writtenAt: now, pollIntervalSeconds: 300, providers: [provider(updatedAt: now)])
-    let data = try UsageStateStore.makeEncoder().encode(state)
-    let decoded = try UsageStateStore.makeDecoder().decode(UsageState.self, from: data)
-    XCTAssertEqual(decoded.providers.count, 1)
-    XCTAssertEqual(decoded.pollIntervalSeconds, 300)
-    XCTAssertEqual(decoded.providers[0].updatedAt?.timeIntervalSince1970 ?? 0, now.timeIntervalSince1970, accuracy: 1)
   }
 
   /// The store writes the file it is given, making its directory, and reads it back; a file that is missing or

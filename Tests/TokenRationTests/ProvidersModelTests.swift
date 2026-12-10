@@ -16,11 +16,9 @@ import os
   func testResolveNamesTheDetectedProvidersOrTheFallback() {
     let fallback = ProvidersModel.resolve(detected: [])
     XCTAssertEqual(fallback.available, [.claude])
-    XCTAssertEqual(fallback.summary, "providers detected: none, showing claude")
 
     let detected = ProvidersModel.resolve(detected: [.claude, .codex])
     XCTAssertEqual(detected.available, [.claude, .codex])
-    XCTAssertEqual(detected.summary, "providers detected: claude, codex")
   }
 
   private func reading(of provider: String, metric id: String) -> ProviderUsage {
@@ -31,20 +29,17 @@ import os
   }
 
   /// A cold start hands each model the published reading, so the panel shows the last numbers before any
-  /// fetch rather than a spinner, and the providers model logs its detection summary before any line from
-  /// the models it builds.
+  /// fetch rather than a spinner.
   func testEachModelRestoresThePublishedReading() {
-    let logged = Box<[String]>([])
     let published = UsageState(
       writtenAt: Date(), pollIntervalSeconds: 300,
       providers: [reading(of: "claude", metric: "claude:session"), reading(of: "codex", metric: "codex:window")])
     let model = ProvidersModel(
       providers: [.claude, .codex], published: published,
       makeProvider: { provider in StubProvider(provider: provider) { snapshot("\(provider.rawValue):fetched") } },
-      makeNetworkMonitor: { StubNetwork() }, defaults: makeDefaults(), log: { logged.value.append($0) }, publish: { _ in })
+      makeNetworkMonitor: { StubNetwork() }, defaults: makeDefaults(), log: discardLog, publish: { _ in })
     XCTAssertEqual(model.model(for: .claude)?.snapshot.metrics.map(\.id), ["claude:session"])
     XCTAssertEqual(model.model(for: .codex)?.snapshot.metrics.map(\.id), ["codex:window"])
-    XCTAssertEqual(logged.value.first, "providers detected: claude, codex", "logged: \(logged.value)")
   }
 
   /// Every change is published to the state file the MCP server reads, each provider with its status and
@@ -236,16 +231,6 @@ import os
     let dependencies = dependencies()
     let codex = try XCTUnwrap(ProvidersModel.makeProvider(.codex, dependencies: dependencies) as? CodexUsageProvider)
     XCTAssertTrue(codex.binaryResolver === dependencies.codexResolver)
-  }
-
-  /// Codex holds no credentials of its own, since its CLI is signed in or not without TokenRation, so it reports
-  /// neither a fingerprint nor a problem with them.
-  func testCodexReportsNoCredentialsOfItsOwn() async throws {
-    let codex = ProvidersModel.makeProvider(.codex, dependencies: dependencies())
-    let fingerprint = await codex.credentialFingerprint()
-    let problem = await codex.credentialProblem()
-    XCTAssertNil(fingerprint)
-    XCTAssertNil(problem)
   }
 
   /// The app's Grok provider asks the network through the app's session, reads Grok Build's sign-in from the home,

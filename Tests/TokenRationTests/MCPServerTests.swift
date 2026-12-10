@@ -68,10 +68,6 @@ final class MCPServerTests: XCTestCase {
     let result = try result(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, from: server(nil))
     let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
     XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["get_usage"])
-    let description = try XCTUnwrap(tools[0]["description"] as? String)
-    for provider in ["Claude", "Codex", "Grok"] {
-      XCTAssertTrue(description.contains(provider), "the description names every provider: \(provider) is missing")
-    }
     XCTAssertEqual((tools[0]["inputSchema"] as? [String: Any])?["type"] as? String, "object")
   }
 

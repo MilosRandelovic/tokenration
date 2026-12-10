@@ -262,15 +262,10 @@ enum ScriptFixture {
     var description: String { "\(script) did not exit within \(seconds) seconds" }
   }
 
-  /// Runs `executable` with `arguments` and waits for it to exit, with `stubs`, when given, first on `PATH`. A run still going
-  /// after `timeout` is killed together with what it started, through the process group it leads, and throws `Timeout`, named
-  /// `name` or else by the executable.
-  static func run(
-    _ executable: URL, arguments: [String], outputIn directory: URL, stubs: URL? = nil, extraEnvironment: [String: String] = [:],
-    named name: String? = nil, timeout: TimeInterval = 30
-  ) throws -> ScriptResult {
-    var environment = ProcessInfo.processInfo.environment.merging(extraEnvironment) { _, new in new }
-    if let stubs { environment["PATH"] = stubs.path + ":" + (environment["PATH"] ?? "/usr/bin:/bin") }
+  /// Runs `executable` with `arguments` and waits for it to exit. A run still going after 30 seconds is killed together with
+  /// what it started, through the process group it leads, and throws `Timeout`, named `name` or else by the executable.
+  static func run(_ executable: URL, arguments: [String], outputIn directory: URL, named name: String? = nil) throws -> ScriptResult {
+    let timeout: TimeInterval = 30
     let run = UUID().uuidString
     let standardOutput = directory.appendingPathComponent("stdout-\(run)")
     let standardError = directory.appendingPathComponent("stderr-\(run)")
@@ -284,7 +279,6 @@ enum ScriptFixture {
     let process = Process()
     process.executableURL = executable
     process.arguments = arguments
-    process.environment = environment
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = outputHandle
     process.standardError = errorHandle
@@ -300,15 +294,6 @@ enum ScriptFixture {
     return ScriptResult(
       status: process.terminationStatus, standardOutput: try String(contentsOf: standardOutput, encoding: .utf8),
       standardError: try String(contentsOf: standardError, encoding: .utf8))
-  }
-
-  /// Runs `arguments` with bash, as `run` does, naming a run that outlives `timeout` by the script it ran.
-  static func bash(
-    _ arguments: [String], outputIn directory: URL, stubs: URL? = nil, extraEnvironment: [String: String] = [:], timeout: TimeInterval = 30
-  ) throws -> ScriptResult {
-    try run(
-      URL(fileURLWithPath: "/bin/bash"), arguments: arguments, outputIn: directory, stubs: stubs, extraEnvironment: extraEnvironment,
-      named: arguments.first.map { URL(fileURLWithPath: $0).lastPathComponent }, timeout: timeout)
   }
 
   static func writeExecutable(_ contents: String, to url: URL) throws {

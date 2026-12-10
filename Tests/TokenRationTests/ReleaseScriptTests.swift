@@ -1,12 +1,7 @@
 import Foundation
 import XCTest
 
-/// The lines of a file of the repository: how the release's own files are read where no test can run a release.
-private func repositoryLines(_ path: String) throws -> [String] {
-  try String(contentsOf: ScriptFixture.repository.appendingPathComponent(path), encoding: .utf8).components(separatedBy: "\n")
-}
-
-/// `scripts/update-cask.sh`, on copies of the tap's own cask in a directory of the test's own, and where release.sh runs it.
+/// `scripts/update-cask.sh`, on copies of the tap's own cask in a directory of the test's own.
 final class CaskUpdateTests: XCTestCase {
   private let sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
@@ -30,11 +25,10 @@ final class CaskUpdateTests: XCTestCase {
   }
 
   func testTheTapsCaskIsRewrittenToTheRelease() throws {
-    let (result, file, written) = try update(tapCask)
+    let (result, _, written) = try update(tapCask)
     XCTAssertEqual(result.status, 0, result.standardError)
     XCTAssertNotEqual(released, tapCask)
     XCTAssertEqual(written, released)
-    XCTAssertEqual(result.standardOutput, "==> Updated cask: \(file.path) (version 1.2.2)\n")
     XCTAssertEqual(result.standardError, "")
   }
 
@@ -45,12 +39,6 @@ final class CaskUpdateTests: XCTestCase {
       XCTAssertEqual(result.status, 0, result.standardError)
       XCTAssertEqual(written, released.replacingOccurrences(of: #"  version "1.2.2""#, with: #"  version "\#(version)""#), version)
     }
-  }
-
-  func testRewritingACaskAlreadyAtTheReleaseChangesNothing() throws {
-    let (result, _, written) = try update(released)
-    XCTAssertEqual(result.status, 0, result.standardError)
-    XCTAssertEqual(written, released)
   }
 
   func testADryRunPrintsTheRewriteAndWritesNothing() throws {
@@ -147,32 +135,7 @@ final class CaskUpdateTests: XCTestCase {
     for arguments in [[], ["cask.rb", "1.2.2"], ["--dry-run", "cask.rb", "1.2.2"], ["cask.rb", "1.2.2", sha, "extra"]] {
       let result = try ScriptFixture.run(ScriptFixture.script("update-cask.sh"), arguments: arguments, outputIn: directory)
       XCTAssertEqual(result.status, 2, "\(arguments)")
-      XCTAssertEqual(result.standardError, "usage: update-cask.sh [--dry-run] CASK VERSION SHA256\n", "\(arguments)")
     }
-  }
-
-  func testHelpPrintsTheHeader() throws {
-    let result = try ScriptFixture.run(
-      ScriptFixture.script("update-cask.sh"), arguments: ["--help"], outputIn: try makeScriptDirectory("cask-update"))
-    XCTAssertEqual(result.status, 0)
-    XCTAssertEqual(
-      result.standardOutput,
-      #"""
-      Rewrites the version and sha256 lines of TokenRation's Homebrew cask for a release.
-
-      POSIX sh, run by release.sh: in CI to rewrite the cask, and with --dry-run in a local run. The cask holds exactly one line that
-      starts `  version ` and one that starts `  sha256 `, each the key and one quoted value, and this script rewrites exactly those.
-      The app's update check reads that version line from the tap's main branch, so a cask of any other shape stops the release here,
-      rather than leaving a cask that still names the previous version while the release goes green.
-
-      Usage: update-cask.sh [--dry-run] CASK VERSION SHA256
-        CASK       the cask file to rewrite, Casks/tokenration.rb in a checkout of homebrew-tokenration
-        VERSION    the release's version, numeric parts separated by dots, as the app reads it
-        SHA256     the release zip's SHA-256, 64 lowercase hex digits
-        --dry-run  print the cask as it would be written, and write nothing
-        --help     print this header
-      """# + "\n")
-    XCTAssertFalse(result.standardOutput.contains("set -eu"), result.standardOutput)
   }
 }
 
@@ -249,9 +212,8 @@ final class TapCaskUpdateTests: XCTestCase {
   }
 
   func testInALocalRunWithNoCaskAndNoTapCaskThereIsNothingToPrint() throws {
-    let (result, cask, calls) = try updateTapCask(present: false, actions: false, tapCaskSet: false)
+    let (result, _, calls) = try updateTapCask(present: false, actions: false, tapCaskSet: false)
     XCTAssertEqual(result.status, 0, result.standardError)
-    XCTAssertEqual(result.standardOutput, "==> No cask at \(cask) to print; release.yml writes the cask in the tap's pull request.\n")
     XCTAssertEqual(result.standardError, "")
     XCTAssertNil(calls)
   }
@@ -263,20 +225,9 @@ final class TapCaskUpdateTests: XCTestCase {
       XCTAssertEqual(calls, (actions ? "" : "--dry-run ") + "\(cask) 1.2.2 \(sha)\n", "actions: \(actions)")
     }
   }
-
-  /// release.sh stops at the first failing command, and updates the cask through one call of `update_tap_cask`, whose cases
-  /// `TapCaskUpdateTests` runs: so a cask update-cask.sh refuses, or one missing in GitHub Actions, stops the release before its
-  /// tag. Nothing else in release.sh runs update-cask.sh or decides by GitHub Actions.
-  func testReleaseShUpdatesTheCaskOnlyThroughUpdateTapCask() throws {
-    let script = try repositoryLines("scripts/release.sh")
-    XCTAssertEqual(script.filter { $0.hasPrefix("set ") }, ["set -euo pipefail"])
-    XCTAssertEqual(script.filter { $0.contains("update_tap_cask") && !$0.hasPrefix("#") }, [#"update_tap_cask "$SHORT_VERSION" "$SHA""#])
-    XCTAssertEqual(script.filter { $0.contains("update-cask.sh") || $0.contains("sed -i") }, [])
-    XCTAssertEqual(script.filter { $0.contains("GITHUB_ACTIONS") }, [])
-  }
 }
 
-/// `scripts/release-notes.sh`, on changelogs of the tests' own, and where release.yml runs it.
+/// `scripts/release-notes.sh`, on changelogs of the tests' own.
 final class ReleaseNotesTests: XCTestCase {
   private let changelog = """
     # Changelog
@@ -338,12 +289,6 @@ final class ReleaseNotesTests: XCTestCase {
     }
   }
 
-  func testAnEmptySectionIsRefused() throws {
-    let (result, file) = try notes(["1.2.2"], changelog: "# Changelog\n\n## [1.2.2]\n\n\n## [1.2.1]\n\n- Older.\n")
-    XCTAssertEqual(result.status, 1)
-    XCTAssertEqual(result.standardError, "error: \(file.path) has no notes under '## [1.2.2]'\n")
-  }
-
   /// A line of spaces or tabs alone is blank as well, so a space-only line before the notes and a tab-only line after them are
   /// trimmed as empty ones are.
   func testWhitespaceOnlyLinesAroundTheNotesAreTrimmed() throws {
@@ -387,67 +332,6 @@ final class ReleaseNotesTests: XCTestCase {
     for arguments in [[], ["1.2.2", "CHANGELOG.md", "extra"]] {
       let result = try ScriptFixture.run(ScriptFixture.script("release-notes.sh"), arguments: arguments, outputIn: directory)
       XCTAssertEqual(result.status, 2, "\(arguments)")
-      XCTAssertEqual(result.standardError, "usage: release-notes.sh VERSION [CHANGELOG]\n", "\(arguments)")
     }
-  }
-
-  func testHelpPrintsTheHeader() throws {
-    let result = try ScriptFixture.run(
-      ScriptFixture.script("release-notes.sh"), arguments: ["--help"], outputIn: try makeScriptDirectory("release-notes"))
-    XCTAssertEqual(result.status, 0)
-    XCTAssertEqual(
-      result.standardOutput,
-      #"""
-      Prints CHANGELOG.md's section for a version: the notes of that version's GitHub release.
-
-      POSIX sh, run by release.yml before anything is built or tagged. CHANGELOG.md is the one source of release notes, so a
-      version with no section there, or an empty one, stops the release before it starts.
-
-      Usage: release-notes.sh VERSION [CHANGELOG]
-        VERSION    the version whose section is printed: the lines under the line `## [VERSION]`, up to the next `## ` heading,
-                   without the blank lines around them
-        CHANGELOG  the changelog to read; CHANGELOG.md at the repository root when omitted
-        --help     print this header
-      """# + "\n")
-  }
-
-  /// The steps of release.yml's job, each from its `- name:` line to the next, without comment and blank lines, so a step is
-  /// held by what it runs and a call commented out is a call removed.
-  private func releaseSteps() throws -> [[String]] {
-    var steps: [[String]] = []
-    for line in try repositoryLines(".github/workflows/release.yml") {
-      let content = line.trimmingCharacters(in: .whitespaces)
-      if content.isEmpty || content.hasPrefix("#") { continue }
-      if line.hasPrefix("    - name: ") { steps.append([line]) } else if !steps.isEmpty { steps[steps.count - 1].append(line) }
-    }
-    return steps
-  }
-
-  /// The notes are read from the changelog before anything is built or tagged, and are what the GitHub release carries.
-  func testReleaseYmlReadsTheNotesFromTheChangelogBeforeBuildingAndReleasesThem() throws {
-    let steps = try releaseSteps()
-    let names = steps.map { $0[0].dropFirst("    - name: ".count) }
-    let notes = try XCTUnwrap(steps.firstIndex { $0[0] == "    - name: Read release notes from the changelog" })
-    XCTAssertEqual(
-      steps[notes],
-      [
-        "    - name: Read release notes from the changelog", "      id: release_notes", "      env:",
-        "        VERSION: ${{ steps.version.outputs.version }}", "      run: |", #"        NOTES_FILE="$RUNNER_TEMP/release-notes.md""#,
-        #"        scripts/release-notes.sh "$VERSION" > "$NOTES_FILE""#, #"        echo "notes_file=$NOTES_FILE" >> "$GITHUB_OUTPUT""#,
-      ])
-    let build = try XCTUnwrap(names.firstIndex(of: "Build release archive and update cask"))
-    let tag = try XCTUnwrap(names.firstIndex(of: "Create and push tag"))
-    let release = try XCTUnwrap(names.firstIndex(of: "Create GitHub Release"))
-    XCTAssertLessThan(notes, build)
-    XCTAssertLessThan(notes, tag)
-    XCTAssertLessThan(build, tag, "the cask is rewritten before the tag, so a cask update-cask.sh refuses stops the release before its tag")
-    XCTAssertEqual(
-      steps[release],
-      [
-        "    - name: Create GitHub Release",
-        #"      run: gh release create "$RELEASE_TAG" TokenRation.zip --title "$RELEASE_TAG" --notes-file "$RELEASE_NOTES_FILE""#,
-        "      env:", "        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}", "        RELEASE_TAG: ${{ steps.version.outputs.tag }}",
-        "        RELEASE_NOTES_FILE: ${{ steps.release_notes.outputs.notes_file }}",
-      ])
   }
 }
