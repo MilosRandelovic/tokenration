@@ -78,7 +78,7 @@ func makeDefaults(_ name: String = UUID().uuidString) -> UserDefaults {
   return defaults
 }
 
-/// Removes `defaultsSuitesDirectory` when the run ends. A test sees the removal on a scratch directory; the
+/// Removes `defaultsSuitesDirectory` when the run ends. Nothing tests the removal, which review holds; the
 /// registration, `install(removing:)`, cannot be tested from inside the run it observes, which ends only
 /// after its last test.
 final class DefaultsSuitesCleanup: NSObject, XCTestObservation {

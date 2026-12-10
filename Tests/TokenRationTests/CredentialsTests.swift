@@ -99,10 +99,11 @@ final class KeychainTokenTests: XCTestCase {
       try? FileManager.default.removeItem(at: works)
       try? FileManager.default.removeItem(at: denies)
     }
+    let refused = "security: User interaction is not allowed."
+    let missing = "security: The specified item could not be found in the keychain."
     let tool = try makeTool(
       "if [ -e '\(works.path)' ]; then echo '{\"claudeAiOauth\":{\"accessToken\":\"sk-fixture\"}}'; exit 0; fi\n"
-        + "if [ -e '\(denies.path)' ]; then echo 'security: User interaction is not allowed.' >&2; exit 36; fi\n"
-        + "echo 'security: The specified item could not be found in the keychain.' >&2\nexit 44\n")
+        + "if [ -e '\(denies.path)' ]; then echo '\(refused)' >&2; exit 36; fi\necho '\(missing)' >&2\nexit 44\n")
     let logged = Box<[String]>([])
     let credentials = KeychainCredentials(tool: tool, log: { logged.value.append($0) })
     for _ in 0..<2 {
@@ -110,20 +111,21 @@ final class KeychainTokenTests: XCTestCase {
         guard case UsageError.notSignedIn = error else { return XCTFail("expected notSignedIn, got \(error)") }
       }
     }
-    let missing = "[claude] Keychain read: security exited with status 44: security: The specified item could not be found in the keychain."
-    XCTAssertEqual(logged.value, [missing], "the same failure, once")
+    // Each line is told apart by the exit status it carries, and carries what the tool wrote to stderr for it.
+    let stderrs = [44: missing, 36: refused]
+    let statuses = { logged.value.map { line in [44, 36].first { line.contains("status \($0)") && line.contains(stderrs[$0]!) } } }
+    XCTAssertEqual(statuses(), [44], "the same failure, once: \(logged.value)")
 
     FileManager.default.createFile(atPath: denies.path, contents: nil)
     XCTAssertThrowsError(try credentials.token())
-    let denied = "[claude] Keychain read: security exited with status 36: security: User interaction is not allowed."
-    XCTAssertEqual(logged.value, [missing, denied], "a different failure is news")
+    XCTAssertEqual(statuses(), [44, 36], "a different failure is news: \(logged.value)")
 
     try FileManager.default.removeItem(at: denies)
     FileManager.default.createFile(atPath: works.path, contents: nil)
     XCTAssertEqual(try credentials.token(), "sk-fixture")
     try FileManager.default.removeItem(at: works)
     XCTAssertThrowsError(try credentials.token())
-    XCTAssertEqual(logged.value, [missing, denied, missing], "after a read that worked, a failure is news again")
+    XCTAssertEqual(statuses(), [44, 36, 44], "after a read that worked, a failure is news again: \(logged.value)")
   }
 
   /// A credential the tool reads but TokenRation cannot use is described too, each in its own words, so the log

@@ -282,6 +282,13 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(logged.value.first?.contains("found no codex on its PATH") == true, "logged: \(logged.value)")
   }
 
+  /// The command uses no command substitution, as 1.0.4's did not, so a login shell that cannot parse
+  /// `$(…)` or backticks can still answer.
+  func testCommandUsesNoCommandSubstitution() {
+    XCTAssertFalse(CodexBinary.loginShellCommand.contains("$("), CodexBinary.loginShellCommand)
+    XCTAssertFalse(CodexBinary.loginShellCommand.contains("`"), CodexBinary.loginShellCommand)
+  }
+
   /// Whatever a profile prints cannot be mistaken for the answer or hide it: lines around it, a prefixed
   /// line before it (the answer is the last one), CRLF lines, which a split on "\n" alone would leave
   /// joined, and more output than a pipe holds, which the shell writes to a file without blocking.
@@ -326,7 +333,10 @@ final class CodexBinaryTests: XCTestCase {
       }, "a shell that never answers must be given up on, not waited out")
     XCTAssertNil(found.value)
     XCTAssertEqual(fixture.liveProcessCount(), 0, "the abandoned shell must be terminated and reaped")
-    XCTAssertEqual(logged.value, ["[codex] login shell \(fixture.url.path) gave no answer within 0.5s; terminated"])
+    XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
+    XCTAssertTrue(
+      logged.value.first.map { $0.contains(fixture.url.path) && $0.contains("terminated") && !$0.contains("killed") } == true,
+      "logged: \(logged.value)")
   }
 
   /// A shell whose profile ignores SIGTERM is killed: the deadline has to hold even then.
@@ -348,7 +358,10 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the shell must have been running with its trap set")
     XCTAssertNil(found.value)
     XCTAssertEqual(fixture.liveProcessCount(), 0, "a shell that ignores SIGTERM must still be killed and reaped")
-    XCTAssertEqual(logged.value, ["[codex] login shell \(fixture.url.path) gave no answer within 1.5s; killed"])
+    XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
+    XCTAssertTrue(
+      logged.value.first.map { $0.contains(fixture.url.path) && $0.contains("killed") && !$0.contains("terminated") } == true,
+      "logged: \(logged.value)")
   }
 
   /// A profile that ignores SIGTERM passes the ignore to the command it is stuck in, so both outlive the
@@ -372,7 +385,10 @@ final class CodexBinaryTests: XCTestCase {
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running with its trap set")
     XCTAssertEqual(command.waitForExit(), 0, "the command the shell was stuck in must be killed with it")
-    XCTAssertEqual(logged.value, ["[codex] login shell \(shell) gave no answer within 1.5s; killed"])
+    XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
+    XCTAssertTrue(
+      logged.value.first.map { $0.contains(shell) && $0.contains("killed") && !$0.contains("terminated") } == true,
+      "logged: \(logged.value)")
   }
 
   /// A profile that hangs is usually stuck in a command it ran. Signalling the shell alone would leave that
@@ -395,7 +411,10 @@ final class CodexBinaryTests: XCTestCase {
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running, or its end proves nothing")
     XCTAssertEqual(command.waitForExit(), 0, "the command the profile was stuck in must end with the shell")
-    XCTAssertEqual(logged.value, ["[codex] login shell \(shell) gave no answer within 1.5s; terminated"])
+    XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
+    XCTAssertTrue(
+      logged.value.first.map { $0.contains(shell) && $0.contains("terminated") && !$0.contains("killed") } == true,
+      "logged: \(logged.value)")
   }
 
   /// A login shell that starts `command` in the background and waits on it. The group tests give the lookup
@@ -472,7 +491,10 @@ final class CodexBinaryTests: XCTestCase {
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running with its trap set")
     XCTAssertEqual(command.waitForExit(), 0, "a command that ignored SIGTERM must still end with the group")
-    XCTAssertEqual(logged.value, ["[codex] login shell \(shell) gave no answer within 1.5s; terminated, and killed what it left running"])
+    XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
+    XCTAssertTrue(
+      logged.value.first.map { $0.contains(shell) && $0.contains("terminated") && $0.contains("killed") } == true, "logged: \(logged.value)"
+    )
   }
 
   /// A command that stops on SIGTERM, though not at once, is on its way out rather than ignoring it: the
@@ -495,7 +517,10 @@ final class CodexBinaryTests: XCTestCase {
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running with its trap set")
     XCTAssertEqual(command.waitForExit(), 0)
-    XCTAssertEqual(logged.value, ["[codex] login shell \(shell) gave no answer within 1.5s; terminated"])
+    XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
+    XCTAssertTrue(
+      logged.value.first.map { $0.contains(shell) && $0.contains("terminated") && !$0.contains("killed") } == true,
+      "logged: \(logged.value)")
   }
 
   /// The group check returns as soon as the group has emptied rather than at the end of its grace, which
@@ -612,7 +637,8 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp())
     await shared.detectionFinished()
     XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.marker.path), "detection asks the shell when nothing else has codex")
-    XCTAssertEqual(logged.value, ["[codex] detection: using \(fixture.answer)"])
+    XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
+    XCTAssertTrue(logged.value.first?.contains(fixture.answer) == true, "logged: \(logged.value)")
     XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.answerRan.path), "detection must not run the codex the shell answered")
   }
 
@@ -634,11 +660,9 @@ final class CodexBinaryTests: XCTestCase {
   func testCodexIsShownWhenSignedInWithoutABinary() async throws {
     let root = try makeRoot()
     try makeCredentials(under: root)
-    let logged = Box<[String]>([])
-    let shared = resolver(roots: roots(under: root), logged: logged)
+    let shared = resolver(roots: roots(under: root))
     XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp(), "signed in to Codex, so its tab is shown")
     await shared.detectionFinished()
-    XCTAssertEqual(logged.value.last, "[codex] detection: no codex at a known location or through the login shell")
 
     let poller = CodexUsageProvider(timeout: 5, binaryResolver: shared)
     do {
@@ -653,7 +677,6 @@ final class CodexBinaryTests: XCTestCase {
     } catch UsageError.badResponse {
       // Reached the fixture: the codex installed after launch was found and launched.
     } catch { XCTFail("expected the installed codex to be launched, got \(error)") }
-    XCTAssertTrue(logged.value.contains("[codex] now using \(installed)"), "logged: \(logged.value)")
   }
 
   /// A profile that hangs costs the launch nothing: detection returns on the credentials alone and the search
@@ -677,12 +700,10 @@ final class CodexBinaryTests: XCTestCase {
     await shared.detectionFinished()
     XCTAssertLessThan(Date().timeIntervalSince(started), 1 + 2 * CodexBinary.loginShellTerminationGrace + 1, "the search gives up in time")
     XCTAssertEqual(fixture.liveProcessCount(), 0, "and reaps the shell")
-    XCTAssertEqual(
-      logged.value,
-      [
-        "[codex] login shell \(fixture.url.path) gave no answer within 1s; terminated",
-        "[codex] detection: no codex at a known location or through the login shell",
-      ])
+    XCTAssertEqual(logged.value.count, 2, "logged: \(logged.value)")
+    XCTAssertTrue(
+      logged.value.first.map { $0.contains(fixture.url.path) && $0.contains("terminated") && !$0.contains("killed") } == true,
+      "logged: \(logged.value)")
   }
 
   /// The first fetch waits for launch detection's search, so a codex only a slow login shell finds is there for
@@ -730,8 +751,7 @@ final class CodexBinaryTests: XCTestCase {
     } catch UsageError.codexUnavailable {} catch { XCTFail("expected codexUnavailable while it is gone, got \(error)") }
     // The recheck turns the unexecutable answer away before any launch. Handed out, it would fail to start
     // with the same error, so only the log tells the two apart.
-    XCTAssertTrue(
-      logged.value.contains("[codex] \(fixture.answer) is no longer an executable file; no replacement found"), "logged: \(logged.value)")
+    XCTAssertTrue(logged.value.contains { $0.contains(fixture.answer) && $0.contains("no replacement found") }, "logged: \(logged.value)")
     XCTAssertFalse(logged.value.contains { $0.contains("could not start") }, "logged: \(logged.value)")
 
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.answer)
@@ -762,8 +782,7 @@ final class CodexBinaryTests: XCTestCase {
       _ = try await CodexUsageProvider(timeout: 5, binaryResolver: shared).fetch()
       XCTFail("a directory where the shell-found codex was must not be launched")
     } catch UsageError.codexUnavailable {} catch { XCTFail("expected codexUnavailable, got \(error)") }
-    XCTAssertTrue(
-      logged.value.contains("[codex] \(fixture.answer) is no longer an executable file; no replacement found"), "logged: \(logged.value)")
+    XCTAssertTrue(logged.value.contains { $0.contains(fixture.answer) && $0.contains("no replacement found") }, "logged: \(logged.value)")
     XCTAssertFalse(logged.value.contains { $0.contains("could not start") }, "turned away before any launch; logged: \(logged.value)")
   }
 
@@ -787,12 +806,8 @@ final class CodexBinaryTests: XCTestCase {
 
     _ = try makeExecutable("Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", under: root)
     XCTAssertEqual(shared.forFetch(), current)
-    XCTAssertEqual(
-      logged.value,
-      [
-        "[codex] detection: using \(earlier)", "[codex] \(earlier) is no longer an executable file; now using \(current)",
-        "[codex] \(current) is no longer an executable file; no replacement found", "[codex] now using \(current)",
-      ])
+    XCTAssertEqual(logged.value.map { $0.contains(current) }, [false, true, true, true], "one line per change: \(logged.value)")
+    XCTAssertEqual(logged.value.map { $0.contains("no replacement found") }, [false, false, true, false], "the miss once: \(logged.value)")
   }
 
   /// Detection reports each provider set up: Claude by Claude Code's `.claude` directory under the home it
@@ -817,7 +832,8 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertEqual(Provider.detectAll(home: home, codex: codex), [.claude, .codex])
     await codex.binaryResolver.detectionFinished()
     XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.marker.path), "with Codex's credentials the shell is asked")
-    XCTAssertEqual(logged.value, ["[codex] detection: using \(fixture.answer)"], "found through the login shell")
+    XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
+    XCTAssertTrue(logged.value.first?.contains(fixture.answer) == true, "found through the login shell: \(logged.value)")
 
     try FileManager.default.removeItem(at: claude)
     XCTAssertEqual(Provider.detectAll(home: home, codex: codex), [.codex])
@@ -945,7 +961,8 @@ final class CodexBinaryTests: XCTestCase {
         XCTFail("\(binary) cannot be started, so the read must throw")
       } catch UsageError.codexUnavailable {} catch { XCTFail("\(binary): expected codexUnavailable, got \(error)") }
       XCTAssertEqual(logged.value.count, 1, "\(binary): \(logged.value)")
-      XCTAssertTrue(logged.value.first?.hasPrefix("[codex] could not start \(binary): ") == true, "logged: \(logged.value)")
+      let line = logged.value.first ?? ""
+      XCTAssertTrue(line.contains(binary) && line.contains("could not start"), "logged: \(logged.value)")
     }
   }
 

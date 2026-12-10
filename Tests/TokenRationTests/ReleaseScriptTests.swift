@@ -135,6 +135,7 @@ final class CaskUpdateTests: XCTestCase {
     for arguments in [[], ["cask.rb", "1.2.2"], ["--dry-run", "cask.rb", "1.2.2"], ["cask.rb", "1.2.2", sha, "extra"]] {
       let result = try ScriptFixture.run(ScriptFixture.script("update-cask.sh"), arguments: arguments, outputIn: directory)
       XCTAssertEqual(result.status, 2, "\(arguments)")
+      XCTAssertTrue(result.standardError.contains("usage:"), "\(arguments): \(result.standardError)")
     }
   }
 }
@@ -332,6 +333,7 @@ final class ReleaseNotesTests: XCTestCase {
     for arguments in [[], ["1.2.2", "CHANGELOG.md", "extra"]] {
       let result = try ScriptFixture.run(ScriptFixture.script("release-notes.sh"), arguments: arguments, outputIn: directory)
       XCTAssertEqual(result.status, 2, "\(arguments)")
+      XCTAssertTrue(result.standardError.contains("usage:"), "\(arguments): \(result.standardError)")
     }
   }
 }

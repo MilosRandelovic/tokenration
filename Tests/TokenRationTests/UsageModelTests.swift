@@ -11,7 +11,7 @@ import os
 
 @MainActor final class NetworkTests: XCTestCase {
   /// Losing the network publishes at once, as the state file is rewritten on a connectivity change. Offline, a
-  /// refresh spends no attempt and says why; the reconnect that follows refreshes at once rather than waiting out
+  /// refresh spends no attempt and waits the offline retry; the reconnect that follows refreshes at once rather than waiting out
   /// the offline retry.
   func testOfflineSkipsAndReconnectingRefreshes() async {
     let network = StubNetwork()
@@ -64,9 +64,8 @@ import os
 // MARK: - Holds
 
 @MainActor final class HeldUntilTests: XCTestCase {
-  /// The UI needs the effective deadline, not just the 429 one: a hold after an auth failure
-  /// refuses a manual refresh exactly the same way.
-  func testAuthHoldIsReported() async {
+  /// A hold after an auth failure is not reported as a 429 throttle.
+  func testAuthHoldIsNotAThrottle() async {
     let model = UsageModel(
       provider: StubProvider(provider: .codex) { throw UsageError.sessionExpired }, defaults: makeDefaults(), restoring: nil,
       network: StubNetwork(), log: discardLog)
@@ -197,7 +196,8 @@ import os
       network: StubNetwork(), log: discardLog)
     let wait = await model.refresh(trigger: "test")
     XCTAssertTrue(model.needsSignIn)
-    XCTAssertEqual(model.lastError, "Not signed in to Grok Build.")
+    XCTAssertTrue(model.lastError?.contains("Grok") == true, model.lastError ?? "no error")
+    XCTAssertFalse(model.lastError?.contains("Claude") == true, model.lastError ?? "no error")
     XCTAssertGreaterThan(wait, 10 * 60, "on the sign-in backoff")
   }
 

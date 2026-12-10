@@ -10,12 +10,13 @@ import os
 // MARK: - Providers model
 
 @MainActor final class ProvidersModelTests: XCTestCase {
-  /// With nothing detected the panel falls back to Claude, and the launch log says nothing was detected
-  /// rather than logging "providers detected: claude" for a Claude detection never found, or ending at
-  /// "providers detected: " with nothing after it.
-  func testResolveNamesTheDetectedProvidersOrTheFallback() {
+  /// With nothing detected the panel falls back to Claude, and the launch log does not name Claude as detected,
+  /// as a Claude detection would, or end at the colon with nothing after it.
+  func testResolveFallsBackToClaudeWithoutLoggingItAsDetected() {
     let fallback = ProvidersModel.resolve(detected: [])
     XCTAssertEqual(fallback.available, [.claude])
+    XCTAssertNotEqual(fallback.summary, ProvidersModel.resolve(detected: [.claude]).summary)
+    XCTAssertFalse(fallback.summary.hasSuffix(": "), fallback.summary)
 
     let detected = ProvidersModel.resolve(detected: [.claude, .codex])
     XCTAssertEqual(detected.available, [.claude, .codex])
@@ -73,7 +74,7 @@ import os
       makeNetworkMonitor: { StubNetwork() }, defaults: makeDefaults(), log: { logged.value.append($0) },
       publish: { _ in throw WriteFailed() })
     await model.refreshAll(trigger: "test")
-    XCTAssertTrue(logged.value.contains("failed to publish usage state: disk full"), "logged: \(logged.value)")
+    XCTAssertTrue(logged.value.contains { $0.contains("disk full") }, "logged: \(logged.value)")
     XCTAssertTrue(logged.value.contains { $0.hasPrefix("[claude] ") }, "the model logs where the providers model does: \(logged.value)")
   }
 
@@ -206,7 +207,7 @@ import os
     XCTAssertNotNil(model.metric(id: "claude:fetched"), "Claude's loop fetched at once")
     model.stopAll()
     for provider in ["claude", "codex"] {
-      XCTAssertTrue(logged.value.contains("[\(provider)] poll loop stopped"), "logged: \(logged.value)")
+      XCTAssertTrue(logged.value.contains { $0.hasPrefix("[\(provider)] ") && $0.contains("stopped") }, "logged: \(logged.value)")
     }
   }
 

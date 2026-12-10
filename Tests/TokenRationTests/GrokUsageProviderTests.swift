@@ -319,8 +319,8 @@ final class GrokUsageProviderTests: XCTestCase {
       _ = try await provider(answering: unasked, logged: logged).fetch()
       XCTFail("an expired token with no Grok Build must not return a reading")
     } catch UsageError.grokUnavailable {} catch { XCTFail("expected grokUnavailable, got \(error)") }
-    let looked = "[grok] no grok at \(home.appendingPathComponent(".grok/bin/grok").path), \(homebrew.appendingPathComponent("grok").path)"
-    XCTAssertTrue(logged.value.contains(looked), "logged: \(logged.value)")
+    let looked = [home.appendingPathComponent(".grok/bin/grok").path, homebrew.appendingPathComponent("grok").path]
+    XCTAssertTrue(logged.value.contains { line in looked.allSatisfy(line.contains) }, "logged: \(logged.value)")
     XCTAssertFalse(UsageError.grokUnavailable.isMissingSignIn)
     XCTAssertTrue(UsageError.grokNotSignedIn.isMissingSignIn)
   }

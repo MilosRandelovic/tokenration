@@ -9,7 +9,7 @@ import os
 
 // MARK: - The usage.json store
 
-final class FreshnessTests: XCTestCase {
+final class UsageStateStoreTests: XCTestCase {
   private func provider(updatedAt: Date?) -> ProviderUsage {
     ProviderUsage(
       provider: "claude", displayName: "Claude", status: "ok", error: nil, updatedAt: updatedAt, rateLimitedUntil: nil, metrics: [])
@@ -28,6 +28,7 @@ final class FreshnessTests: XCTestCase {
     let read = try XCTUnwrap(UsageStateStore.read(from: file))
     XCTAssertEqual(read.schemaVersion, UsageState.currentSchemaVersion)
     XCTAssertEqual(read.providers.map(\.provider), ["claude"])
+    XCTAssertEqual(try XCTUnwrap(read.providers.first?.updatedAt).timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 1)
 
     try Data("not a reading".utf8).write(to: file)
     XCTAssertNil(UsageStateStore.read(from: file))

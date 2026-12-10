@@ -141,8 +141,10 @@ final class RPCExchange<Answer: Decodable & Sendable>: @unchecked Sendable {
     // it would otherwise be called again and again. `finish` clears them too, but a `finish`
     // that runs between the `isFinished` re-check after `run()` and this install finds none to clear, so each reader
     // must clear itself. That self-clear is what makes this race safe, and testClosedStandardErrorDoesNotSpin
-    // holds it through its CPU threshold, so unlike a cancellation before `run()`, which `beforeLaunch` steers,
-    // this race gets no hook.
+    // holds it, through the stderr drain, by its CPU threshold; both readers are
+    // built by `RPCPipes.reader`. So unlike a cancellation before `run()`, which `beforeLaunch` steers,
+    // this race gets no hook. An end reported twice reaches only `finish`, whose `isFinished` guard
+    // ignores the second, and no test holds that.
     output.fileHandleForReading.readabilityHandler = RPCPipes.reader(
       onChunk: { [weak self] in self?.consume($0) },
       onEnd: { [weak self] in self?.finish(.failure(UsageError.badResponse), childEnded: true) })

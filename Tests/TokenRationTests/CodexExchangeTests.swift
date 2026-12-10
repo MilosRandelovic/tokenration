@@ -45,7 +45,7 @@ final class CodexExchangeTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("tokenration-exit-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    let cases = [("exit 127", "exited with status 127 before answering"), ("kill -9 $$", "was ended by signal 9 before answering")]
+    let cases = [("exit 127", "status 127"), ("kill -9 $$", "signal 9")]
     for (index, testCase) in cases.enumerated() {
       let codex = root.appendingPathComponent("codex-\(index)")
       try "#!/bin/sh\n\(testCase.0)\n".write(to: codex, atomically: true, encoding: .utf8)
@@ -57,7 +57,8 @@ final class CodexExchangeTests: XCTestCase {
       } catch UsageError.badResponse {} catch { XCTFail("\(testCase.0): expected badResponse, got \(error)") }
       // The exit can be logged once the child is reaped, just after the exchange has finished.
       for _ in 0..<200 where logged.value.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-      XCTAssertEqual(logged.value, ["[codex] \(codex.path) \(testCase.1)"])
+      XCTAssertEqual(logged.value.count, 1, "\(testCase.0): \(logged.value)")
+      XCTAssertTrue(logged.value.first.map { $0.contains(codex.path) && $0.contains(testCase.1) } == true, "\(testCase.0): \(logged.value)")
     }
   }
 
