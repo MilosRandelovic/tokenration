@@ -46,10 +46,10 @@ package protocol UpdateNotifying: Sendable {
   @ObservationIgnored static let lastCheckKey = "lastCaskCheck"
   @ObservationIgnored private static let offeredVersionKey = "offeredCaskVersion"
   @ObservationIgnored private static let notifiedVersionKey = "notifiedCaskVersion"
-  /// What builds up to 1.2.1 recorded of the latest GitHub release: when it was last read, its version without the tag's
-  /// `v`, and the version announced from it, which the cask may not have offered yet. The check stores its answer under keys no older build wrote,
-  /// so the first check of a newer build runs at once and a version announced from its release before it was installable is
-  /// announced once more when the cask offers it; init removes these three so nothing stale lingers.
+  /// What builds up to 1.2.1 recorded of the latest GitHub release: when it was last read, its version without the tag's `v`,
+  /// and the version announced from it, which the cask may not have offered yet. The check stores its answer under keys no
+  /// older build wrote, so the first check of a newer build runs at once and a version announced from its release before it was
+  /// installable is announced once more when the cask offers it; init removes these three so nothing stale lingers.
   @ObservationIgnored private static let legacyKeys = ["lastUpdateCheck", "latestKnownVersion", "notifiedVersion"]
   /// What a request for notification permission asks to show: an alert, with its sound. Named once, so the request
   /// made at launch and the one made before an announcement cannot ask for different things.
@@ -148,7 +148,8 @@ package protocol UpdateNotifying: Sendable {
       return
     }
 
-    // Record the check, so the next one waits for the gap; a fetch that gets no response records nothing and retries at the next opportunity.
+    // Record the check, so the next one waits for the gap; a fetch that gets no response records nothing and retries at the
+    // next opportunity.
     defaults.set(Date(), forKey: Self.lastCheckKey)
     offeredVersion = version
     defaults.set(version, forKey: Self.offeredVersionKey)
