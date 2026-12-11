@@ -41,7 +41,8 @@ package protocol UpdateNotifying: Sendable {
   @ObservationIgnored private let log: @Sendable (_ message: String) -> Void
   @ObservationIgnored private var loop: Task<Void, Never>?
   @ObservationIgnored private var loggedDenial = false
-  /// When the cask was last fetched, read or not. Internal so a test can hold a started checker's loop back, or make it due again.
+  /// When the cask was last fetched, read or not, or GitHub answered other than 200; no response at all records nothing.
+  /// Internal so a test can hold a started checker's loop back, or make it due again.
   @ObservationIgnored static let lastCheckKey = "lastCaskCheck"
   @ObservationIgnored private static let offeredVersionKey = "offeredCaskVersion"
   @ObservationIgnored private static let notifiedVersionKey = "notifiedCaskVersion"
@@ -111,13 +112,13 @@ package protocol UpdateNotifying: Sendable {
     loop = nil
   }
 
-  /// Whether the spacing since the cask was last fetched has elapsed.
+  /// Whether the spacing since the cask was last fetched, or GitHub last answered other than 200, has elapsed.
   var isDue: Bool {
     guard let last = defaults.object(forKey: Self.lastCheckKey) as? Date else { return true }
     return Date().timeIntervalSince(last) >= Self.checkInterval
   }
 
-  /// Read the cask's version on the tap's `main` branch, unless the cask was fetched recently.
+  /// Read the cask's version on the tap's `main` branch, unless the cask was fetched, or GitHub answered other than 200, recently.
   func check() async {
     guard let current = currentVersion else { return }  // unbundled build; nothing to compare
     guard isDue else { return }
