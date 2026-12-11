@@ -72,7 +72,8 @@ import os
     XCTAssertNil(model.heldUntil, "nothing has failed yet")
 
     await model.refresh(trigger: "test")
-    XCTAssertNotNil(model.heldUntil, "an auth failure holds the next fetch")
+    XCTAssertGreaterThan(
+      model.heldUntil ?? .distantPast, Date(timeIntervalSinceNow: UsageModel.minimumGap), "an auth failure holds the next fetch")
     XCTAssertNil(model.rateLimitedUntil, "an auth hold is not a throttle")
   }
 

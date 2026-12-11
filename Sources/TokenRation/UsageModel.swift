@@ -36,7 +36,7 @@ import UsageState
 
   /// No two attempts within this window, whatever triggered them (launch, wake, reconnect,
   /// panel open, loop). This is the backstop that makes wake storms harmless.
-  private static let minimumGap: TimeInterval = 120
+  static let minimumGap: TimeInterval = 120
   /// Wait after a failure: 1m, 2m, 4m … capped at 30m.
   private static let firstBackoff: TimeInterval = 60
   private static let maxBackoff: TimeInterval = 30 * 60
