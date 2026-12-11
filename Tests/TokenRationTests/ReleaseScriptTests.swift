@@ -14,18 +14,18 @@ final class CaskUpdateTests: XCTestCase {
   /// Writes `cask` to a file of the test's own, runs the script on it, `version` and `sha256` (`sha` when nil) after any `options`,
   /// and returns the result and what the file holds afterwards.
   private func update(_ cask: String, options: [String] = [], version: String = "1.2.2", sha256: String? = nil) throws -> (
-    result: ScriptResult, cask: URL, written: String
+    result: ScriptResult, written: String
   ) {
     let directory = try makeScriptDirectory("cask-update")
     let file = directory.appendingPathComponent("tokenration.rb")
     try Data(cask.utf8).write(to: file)
     let result = try ScriptFixture.run(
       ScriptFixture.script("update-cask.sh"), arguments: options + [file.path, version, sha256 ?? sha], outputIn: directory)
-    return (result, file, try String(contentsOf: file, encoding: .utf8))
+    return (result, try String(contentsOf: file, encoding: .utf8))
   }
 
   func testTheTapsCaskIsRewrittenToTheRelease() throws {
-    let (result, _, written) = try update(tapCask)
+    let (result, written) = try update(tapCask)
     XCTAssertEqual(result.status, 0, result.standardError)
     XCTAssertNotEqual(released, tapCask)
     XCTAssertEqual(written, released)
@@ -35,14 +35,14 @@ final class CaskUpdateTests: XCTestCase {
   /// A version of any number of parts, each of any number of digits, is written whole.
   func testAVersionOfAnyNumberOfPartsIsWritten() throws {
     for version in ["1.2.10", "10", "1.2.3.4"] {
-      let (result, _, written) = try update(tapCask, version: version)
+      let (result, written) = try update(tapCask, version: version)
       XCTAssertEqual(result.status, 0, result.standardError)
       XCTAssertEqual(written, released.replacingOccurrences(of: #"  version "1.2.2""#, with: #"  version "\#(version)""#), version)
     }
   }
 
   func testADryRunPrintsTheRewriteAndWritesNothing() throws {
-    let (result, _, written) = try update(tapCask, options: ["--dry-run"])
+    let (result, written) = try update(tapCask, options: ["--dry-run"])
     XCTAssertEqual(result.status, 0, result.standardError)
     XCTAssertEqual(result.standardOutput, released)
     XCTAssertEqual(written, tapCask)
@@ -67,7 +67,7 @@ final class CaskUpdateTests: XCTestCase {
     ]
     for (name, cask) in shapes {
       XCTAssertNotEqual(cask, tapCask, name)
-      let (result, _, written) = try update(cask)
+      let (result, written) = try update(cask)
       XCTAssertEqual(result.status, 1, name)
       XCTAssertEqual(written, cask, name)
     }
@@ -79,14 +79,14 @@ final class CaskUpdateTests: XCTestCase {
     let nested = "    url :url\n    version \"9.9.9\"\n    sha256 \"\(String(repeating: "f", count: 64))\"\n"
     let cask = tapCask.replacingOccurrences(of: "    url :url\n", with: nested)
     XCTAssertNotEqual(cask, tapCask)
-    let (result, _, written) = try update(cask)
+    let (result, written) = try update(cask)
     XCTAssertEqual(result.status, 0, result.standardError)
     XCTAssertEqual(written, released.replacingOccurrences(of: "    url :url\n", with: nested))
   }
 
   func testAVersionTheAppCouldNotReadIsRefused() throws {
     for version in ["v1.2.2", "1.2.x", "1..2", "1.2.", "", "1.2.2\nx"] {
-      let (result, _, written) = try update(tapCask, version: version)
+      let (result, written) = try update(tapCask, version: version)
       XCTAssertEqual(result.status, 1, version)
       XCTAssertEqual(written, tapCask, version)
     }
@@ -94,7 +94,7 @@ final class CaskUpdateTests: XCTestCase {
 
   func testAShaThatIsNotSixtyFourLowercaseHexDigitsIsRefused() throws {
     for sha256 in [sha.uppercased(), String(sha.dropLast()), sha + "0", String(sha.dropLast()) + "g", sha + "\nx"] {
-      let (result, _, written) = try update(tapCask, sha256: sha256)
+      let (result, written) = try update(tapCask, sha256: sha256)
       XCTAssertEqual(result.status, 1, sha256)
       XCTAssertEqual(written, tapCask, sha256)
     }
