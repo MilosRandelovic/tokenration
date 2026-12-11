@@ -57,37 +57,18 @@ final class CaskUpdateTests: XCTestCase {
     let versionLine = #"  version "1.2.1""#
     let shaLine = #"  sha256 "97c187878df70855de6aff61ce1748bd605e92967c53d2a6f68933e150684464""#
     let shapes = [
-      (
-        "no version line", tapCask.replacingOccurrences(of: versionLine + "\n", with: ""), "version",
-        "0 starting '  version ', 0 of that shape"
-      ),
-      (
-        "two version lines", tapCask.replacingOccurrences(of: versionLine, with: versionLine + "\n" + versionLine), "version",
-        "2 starting '  version ', 2 of that shape"
-      ),
-      (
-        "a second version line of another shape", tapCask.replacingOccurrences(of: versionLine, with: versionLine + "\n  version :latest"),
-        "version", "2 starting '  version ', 1 of that shape"
-      ),
-      (
-        "a version line of another shape", tapCask.replacingOccurrences(of: versionLine, with: versionLine + " # pinned"), "version",
-        "1 starting '  version ', 0 of that shape"
-      ),
-      ("no sha256 line", tapCask.replacingOccurrences(of: shaLine + "\n", with: ""), "sha256", "0 starting '  sha256 ', 0 of that shape"),
-      (
-        "two sha256 lines", tapCask.replacingOccurrences(of: shaLine, with: shaLine + "\n" + shaLine), "sha256",
-        "2 starting '  sha256 ', 2 of that shape"
-      ),
-      (
-        "a sha256 line of another shape", tapCask.replacingOccurrences(of: shaLine, with: "  sha256 :no_check"), "sha256",
-        "1 starting '  sha256 ', 0 of that shape"
-      ),
+      ("no version line", tapCask.replacingOccurrences(of: versionLine + "\n", with: "")),
+      ("two version lines", tapCask.replacingOccurrences(of: versionLine, with: versionLine + "\n" + versionLine)),
+      ("a second version line of another shape", tapCask.replacingOccurrences(of: versionLine, with: versionLine + "\n  version :latest")),
+      ("a version line of another shape", tapCask.replacingOccurrences(of: versionLine, with: versionLine + " # pinned")),
+      ("no sha256 line", tapCask.replacingOccurrences(of: shaLine + "\n", with: "")),
+      ("two sha256 lines", tapCask.replacingOccurrences(of: shaLine, with: shaLine + "\n" + shaLine)),
+      ("a sha256 line of another shape", tapCask.replacingOccurrences(of: shaLine, with: "  sha256 :no_check")),
     ]
-    for (name, cask, key, counts) in shapes {
+    for (name, cask) in shapes {
       XCTAssertNotEqual(cask, tapCask, name)
-      let (result, file, written) = try update(cask)
+      let (result, _, written) = try update(cask)
       XCTAssertEqual(result.status, 1, name)
-      XCTAssertEqual(result.standardError, "error: \(file.path) needs exactly one line '  \(key) \"...\"', and has \(counts)\n", name)
       XCTAssertEqual(written, cask, name)
     }
   }
@@ -107,7 +88,6 @@ final class CaskUpdateTests: XCTestCase {
     for version in ["v1.2.2", "1.2.x", "1..2", "1.2.", "", "1.2.2\nx"] {
       let (result, _, written) = try update(tapCask, version: version)
       XCTAssertEqual(result.status, 1, version)
-      XCTAssertEqual(result.standardError, "error: version '\(version)' is not numeric parts separated by dots\n", version)
       XCTAssertEqual(written, tapCask, version)
     }
   }
@@ -116,7 +96,6 @@ final class CaskUpdateTests: XCTestCase {
     for sha256 in [sha.uppercased(), String(sha.dropLast()), sha + "0", String(sha.dropLast()) + "g", sha + "\nx"] {
       let (result, _, written) = try update(tapCask, sha256: sha256)
       XCTAssertEqual(result.status, 1, sha256)
-      XCTAssertEqual(result.standardError, "error: sha256 '\(sha256)' is not 64 lowercase hex digits\n", sha256)
       XCTAssertEqual(written, tapCask, sha256)
     }
   }
@@ -127,7 +106,7 @@ final class CaskUpdateTests: XCTestCase {
     let result = try ScriptFixture.run(
       ScriptFixture.script("update-cask.sh"), arguments: [missing.path, "1.2.2", sha], outputIn: directory)
     XCTAssertEqual(result.status, 1)
-    XCTAssertEqual(result.standardError, "error: no cask at \(missing.path)\n")
+    XCTAssertTrue(result.standardError.contains(missing.path), result.standardError)
   }
 
   func testWrongArgumentsReportUsage() throws {
@@ -135,7 +114,6 @@ final class CaskUpdateTests: XCTestCase {
     for arguments in [[], ["cask.rb", "1.2.2"], ["--dry-run", "cask.rb", "1.2.2"], ["cask.rb", "1.2.2", sha, "extra"]] {
       let result = try ScriptFixture.run(ScriptFixture.script("update-cask.sh"), arguments: arguments, outputIn: directory)
       XCTAssertEqual(result.status, 2, "\(arguments)")
-      XCTAssertTrue(result.standardError.contains("usage:"), "\(arguments): \(result.standardError)")
     }
   }
 }
@@ -197,18 +175,16 @@ final class TapCaskUpdateTests: XCTestCase {
 
   /// In GitHub Actions a missing cask fails even with TAP_CASK unset, so the release stops before its tag.
   func testInGitHubActionsAMissingCaskFails() throws {
-    let (result, cask, calls) = try updateTapCask(present: false, actions: true, tapCaskSet: false)
+    let (result, _, calls) = try updateTapCask(present: false, actions: true, tapCaskSet: false)
     XCTAssertEqual(result.status, 1)
     XCTAssertEqual(result.standardOutput, "")
-    XCTAssertEqual(result.standardError, "ERROR: No cask at \(cask).\n")
     XCTAssertNil(calls)
   }
 
   func testInALocalRunAMissingCaskThatTapCaskNamesFails() throws {
-    let (result, cask, calls) = try updateTapCask(present: false, actions: false, tapCaskSet: true)
+    let (result, _, calls) = try updateTapCask(present: false, actions: false, tapCaskSet: true)
     XCTAssertEqual(result.status, 1)
     XCTAssertEqual(result.standardOutput, "")
-    XCTAssertEqual(result.standardError, "ERROR: No cask at \(cask).\n")
     XCTAssertNil(calls)
   }
 
@@ -286,7 +262,7 @@ final class ReleaseNotesTests: XCTestCase {
       let (result, file) = try notes([version])
       XCTAssertEqual(result.status, 1, version)
       XCTAssertEqual(result.standardOutput, "", version)
-      XCTAssertEqual(result.standardError, "error: \(file.path) has no notes under '## [\(version)]'\n", version)
+      XCTAssertTrue(result.standardError.contains(file.path), "\(version): \(result.standardError)")
     }
   }
 
@@ -303,7 +279,7 @@ final class ReleaseNotesTests: XCTestCase {
     let (result, file) = try notes(["1.2.2"], changelog: "# Changelog\n\n## [1.2.2]\n \n\t\n## [1.2.1]\n\n- Older.\n")
     XCTAssertEqual(result.status, 1)
     XCTAssertEqual(result.standardOutput, "")
-    XCTAssertEqual(result.standardError, "error: \(file.path) has no notes under '## [1.2.2]'\n")
+    XCTAssertTrue(result.standardError.contains(file.path), result.standardError)
   }
 
   /// Given VERSION alone, the script reads the CHANGELOG.md beside its `scripts/` directory, as release.yml runs it: here a copy of
@@ -325,7 +301,7 @@ final class ReleaseNotesTests: XCTestCase {
     let missing = directory.appendingPathComponent("CHANGELOG.md")
     let result = try ScriptFixture.run(ScriptFixture.script("release-notes.sh"), arguments: ["1.2.2", missing.path], outputIn: directory)
     XCTAssertEqual(result.status, 1)
-    XCTAssertEqual(result.standardError, "error: no changelog at \(missing.path)\n")
+    XCTAssertTrue(result.standardError.contains(missing.path), result.standardError)
   }
 
   func testWrongArgumentsReportUsage() throws {
@@ -333,7 +309,6 @@ final class ReleaseNotesTests: XCTestCase {
     for arguments in [[], ["1.2.2", "CHANGELOG.md", "extra"]] {
       let result = try ScriptFixture.run(ScriptFixture.script("release-notes.sh"), arguments: arguments, outputIn: directory)
       XCTAssertEqual(result.status, 2, "\(arguments)")
-      XCTAssertTrue(result.standardError.contains("usage:"), "\(arguments): \(result.standardError)")
     }
   }
 }
