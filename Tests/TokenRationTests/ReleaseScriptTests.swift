@@ -176,16 +176,18 @@ final class TapCaskUpdateTests: XCTestCase {
 
   /// In GitHub Actions a missing cask fails even with TAP_CASK unset, so the release stops before its tag.
   func testInGitHubActionsAMissingCaskFails() throws {
-    let (result, _, calls) = try updateTapCask(present: false, actions: true, tapCaskSet: false)
+    let (result, cask, calls) = try updateTapCask(present: false, actions: true, tapCaskSet: false)
     XCTAssertEqual(result.status, 1)
     XCTAssertEqual(result.standardOutput, "")
+    XCTAssertTrue(result.standardError.contains(cask), result.standardError)
     XCTAssertNil(calls)
   }
 
   func testInALocalRunAMissingCaskThatTapCaskNamesFails() throws {
-    let (result, _, calls) = try updateTapCask(present: false, actions: false, tapCaskSet: true)
+    let (result, cask, calls) = try updateTapCask(present: false, actions: false, tapCaskSet: true)
     XCTAssertEqual(result.status, 1)
     XCTAssertEqual(result.standardOutput, "")
+    XCTAssertTrue(result.standardError.contains(cask), result.standardError)
     XCTAssertNil(calls)
   }
 
