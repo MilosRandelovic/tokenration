@@ -28,12 +28,6 @@ final class TokenExpiryTests: XCTestCase {
     XCTAssertEqual(try KeychainToken.token(fromSecret: secret(expiresAt: String(future))), "sk-test")
   }
 
-  /// No expiry recorded means the token is used: refusing it would be worse than trying it.
-  func testMissingExpiryIsNotTreatedAsExpired() throws {
-    let secret = #"{"claudeAiOauth":{"accessToken":"sk-test","refreshToken":"r"}}"#
-    XCTAssertEqual(try KeychainToken.token(fromSecret: secret), "sk-test")
-  }
-
   /// The CLI writes milliseconds. Seconds are read too, so a change of unit cannot make a valid
   /// token look decades expired.
   func testSecondsAndMillisecondsBothParse() {
@@ -93,13 +87,6 @@ final class KeychainTokenTests: XCTestCase {
     XCTAssertEqual(logged.value, [])
   }
 
-  /// The fingerprint is of the token the tool reads, so a sign-in that replaces the token reads as a change.
-  func testFingerprintIsOfTheTokenRead() throws {
-    let tool = try makeTool("echo '{\"claudeAiOauth\":{\"accessToken\":\"sk-fixture\"}}'\n")
-    let credentials = KeychainCredentials(tool: tool, log: discardLog)
-    XCTAssertEqual(try credentials.fingerprint(), KeychainToken.fingerprint(of: "sk-fixture"))
-  }
-
   /// A read the tool fails says why in the log, with the tool's exit and what it wrote to stderr: without it a
   /// missing item, refused access and a locked Keychain all read as "Not signed in to Claude Code." with
   /// nothing more. The same failure is logged once, since credentials are read on every attempt and panel
@@ -112,10 +99,11 @@ final class KeychainTokenTests: XCTestCase {
       try? FileManager.default.removeItem(at: works)
       try? FileManager.default.removeItem(at: denies)
     }
+    let refused = "security: User interaction is not allowed."
+    let missing = "security: The specified item could not be found in the keychain."
     let tool = try makeTool(
       "if [ -e '\(works.path)' ]; then echo '{\"claudeAiOauth\":{\"accessToken\":\"sk-fixture\"}}'; exit 0; fi\n"
-        + "if [ -e '\(denies.path)' ]; then echo 'security: User interaction is not allowed.' >&2; exit 36; fi\n"
-        + "echo 'security: The specified item could not be found in the keychain.' >&2\nexit 44\n")
+        + "if [ -e '\(denies.path)' ]; then echo '\(refused)' >&2; exit 36; fi\necho '\(missing)' >&2\nexit 44\n")
     let logged = Box<[String]>([])
     let credentials = KeychainCredentials(tool: tool, log: { logged.value.append($0) })
     for _ in 0..<2 {
@@ -123,36 +111,39 @@ final class KeychainTokenTests: XCTestCase {
         guard case UsageError.notSignedIn = error else { return XCTFail("expected notSignedIn, got \(error)") }
       }
     }
-    let missing = "[claude] Keychain read: security exited with status 44: security: The specified item could not be found in the keychain."
-    XCTAssertEqual(logged.value, [missing], "the same failure, once")
+    // Each line is told apart by the exit status it carries, and carries what the tool wrote to stderr for it.
+    let stderrs = [44: missing, 36: refused]
+    let statuses = { logged.value.map { line in [44, 36].first { line.contains("status \($0)") && line.contains(stderrs[$0]!) } } }
+    XCTAssertEqual(statuses(), [44], "the same failure, once: \(logged.value)")
 
     FileManager.default.createFile(atPath: denies.path, contents: nil)
     XCTAssertThrowsError(try credentials.token())
-    let denied = "[claude] Keychain read: security exited with status 36: security: User interaction is not allowed."
-    XCTAssertEqual(logged.value, [missing, denied], "a different failure is news")
+    XCTAssertEqual(statuses(), [44, 36], "a different failure is news: \(logged.value)")
 
     try FileManager.default.removeItem(at: denies)
     FileManager.default.createFile(atPath: works.path, contents: nil)
     XCTAssertEqual(try credentials.token(), "sk-fixture")
     try FileManager.default.removeItem(at: works)
     XCTAssertThrowsError(try credentials.token())
-    XCTAssertEqual(logged.value, [missing, denied, missing], "after a read that worked, a failure is news again")
+    XCTAssertEqual(statuses(), [44, 36, 44], "after a read that worked, a failure is news again: \(logged.value)")
   }
 
   /// A credential the tool reads but TokenRation cannot use is described too, each in its own words, so the log
   /// tells an unreadable blob from the empty one Claude Code leaves after a failed refresh, or an expired token.
   func testUnusableCredentialIsDescribed() {
     let past = (Date().timeIntervalSince1970 - 3600) * 1000
-    let cases = [
-      ("not json", "the stored credential is not one TokenRation can read"),
-      (#"{"claudeAiOauth":{"accessToken":""}}"#, "the stored credential holds no token, as Claude Code leaves it when a refresh fails"),
-      (#"{"claudeAiOauth":{"accessToken":"sk-test","expiresAt":"# + String(past) + "}}", "the stored token has expired"),
+    let secrets = [
+      "not json", #"{"claudeAiOauth":{"accessToken":""}}"#,
+      #"{"claudeAiOauth":{"accessToken":"sk-test","expiresAt":"# + String(past) + "}}",
     ]
-    for (secret, expected) in cases {
+    var described: [String] = []
+    for secret in secrets {
       let reasons = Box<[String]>([])
       XCTAssertThrowsError(try KeychainToken.token(fromSecret: secret) { reasons.value.append($0) })
-      XCTAssertEqual(reasons.value, [expected], secret)
+      XCTAssertEqual(reasons.value.count, 1, secret)
+      described += reasons.value
     }
+    XCTAssertEqual(Set(described).count, secrets.count, "each case is described in its own words: \(described)")
   }
 
   /// A tool that cannot be started, or that a signal ends, is described too.

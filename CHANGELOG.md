@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.2.2]
+
+- A new version is announced once Homebrew can install it, rather than as soon as it is released, and the notice asks you to run `brew update` before `brew upgrade tokenration`, so the upgrade finds it. The panel's link opens that version's release.
+- The About panel names Grok alongside Claude and Codex.
+
 ## [1.2.1]
 
 - The `get_usage` tool tells agents it reports Grok usage as well as Claude and Codex.

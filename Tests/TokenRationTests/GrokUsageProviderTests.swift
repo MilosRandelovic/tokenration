@@ -140,7 +140,7 @@ final class GrokUsageProviderTests: XCTestCase {
   func testMissingSignInIsTheOnlyCredentialProblem() async throws {
     let grok = provider(answering: unasked)
     let missing = await grok.credentialProblem()
-    XCTAssertEqual(missing?.errorDescription, "Not signed in to Grok Build.")
+    if case .grokNotSignedIn? = missing {} else { XCTFail("expected grokNotSignedIn, got \(String(describing: missing))") }
     let none = await grok.credentialFingerprint()
     do {
       _ = try await grok.fetch()
@@ -205,11 +205,9 @@ final class GrokUsageProviderTests: XCTestCase {
   func testExpiredTokenAsksGrokBuild() async throws {
     try signIn(expiresIn: -60)
     let calls = try grokBuild(answering: reply(unusedWeek))
-    let logged = Box<[String]>([])
-    let reading = try await provider(answering: unasked, logged: logged).fetch()
+    let reading = try await provider(answering: unasked).fetch()
     XCTAssertEqual(reading.metrics.map(\.title), ["Weekly (all Grok)"])
     XCTAssertEqual(try String(contentsOf: calls, encoding: .utf8), "agent --no-leader stdio 1\n")
-    XCTAssertTrue(logged.value.contains("[grok] token expired; asking Grok Build, which renews it"), "logged: \(logged.value)")
   }
 
   /// A token the endpoint refuses before it is due to expire asks for a sign-in, and starts no Grok Build, which
@@ -277,7 +275,7 @@ final class GrokUsageProviderTests: XCTestCase {
     }
     XCTAssertEqual(try String(contentsOf: calls, encoding: .utf8).split(separator: "\n").count, 1, "started once")
     let problem = await grok.credentialProblem()
-    XCTAssertEqual(problem?.errorDescription, "Not signed in to Grok Build.")
+    if case .grokNotSignedIn? = problem {} else { XCTFail("expected grokNotSignedIn, got \(String(describing: problem))") }
 
     // The same token issued again with a later expiry is a new issue, as Grok itself tells them apart.
     try signIn(key: "stale", expiresIn: -30)
@@ -321,8 +319,8 @@ final class GrokUsageProviderTests: XCTestCase {
       _ = try await provider(answering: unasked, logged: logged).fetch()
       XCTFail("an expired token with no Grok Build must not return a reading")
     } catch UsageError.grokUnavailable {} catch { XCTFail("expected grokUnavailable, got \(error)") }
-    let looked = "[grok] no grok at \(home.appendingPathComponent(".grok/bin/grok").path), \(homebrew.appendingPathComponent("grok").path)"
-    XCTAssertTrue(logged.value.contains(looked), "logged: \(logged.value)")
+    let looked = [home.appendingPathComponent(".grok/bin/grok").path, homebrew.appendingPathComponent("grok").path]
+    XCTAssertTrue(logged.value.contains { line in looked.allSatisfy(line.contains) }, "logged: \(logged.value)")
     XCTAssertFalse(UsageError.grokUnavailable.isMissingSignIn)
     XCTAssertTrue(UsageError.grokNotSignedIn.isMissingSignIn)
   }

@@ -97,14 +97,14 @@ public extension ProviderUsage {
 /// Reads and writes the state file: `~/Library/Application Support/TokenRation/usage.json` in the app, which
 /// `TokenRationLive` names, and a file of a test's own in tests.
 public enum UsageStateStore {
-  public static func makeEncoder() -> JSONEncoder {
+  private static func makeEncoder() -> JSONEncoder {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     return encoder
   }
 
-  public static func makeDecoder() -> JSONDecoder {
+  private static func makeDecoder() -> JSONDecoder {
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
     return decoder

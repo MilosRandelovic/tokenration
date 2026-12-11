@@ -52,8 +52,9 @@ make build                      # compile
 make test                       # run the test suite
 make coverage                   # run it with coverage, failing below its floors
 make format                     # format the sources (CI fails on unformatted code)
+make shellcheck                 # check the scripts with shellcheck (CI fails on a finding)
 make app                        # TokenRation.app, ad-hoc signed (local use)
-make release                    # distributable build; notarized with a Developer ID cert
+make release                    # distributable build, notarized with a Developer ID cert; prints the cask it would write
 swift run TokenRation           # run from source (dies with the shell — fine for a quick check)
 ```
 
@@ -91,7 +92,7 @@ Sources/TokenRation/
 ├── MenuBarLayout.swift              the menu bar's naming and placement rules
 ├── StatusBarController.swift        menu-bar item + the custom dropdown panel
 ├── UsagePanelView.swift             SwiftUI panel: tabs, meters, pins, states, About
-├── UpdateChecker.swift              the GitHub release check
+├── UpdateChecker.swift              the update check: the version the Homebrew cask offers
 ├── RestoredSnapshot.swift           the last published reading, shown at a cold start
 └── UsageSnapshot.swift              value types the UI renders
 
@@ -103,7 +104,7 @@ Sources/TokenRationLive/             builds the real dependencies, the log inclu
 
 ## Releasing
 
-Bump `SHORT_VERSION` in `scripts/common.sh`, add that version's section to `CHANGELOG.md`, and merge to `main`. The release workflow builds, tags, publishes the GitHub release with `TokenRation.zip`, and opens a pull request against the [tap](https://github.com/MilosRandelovic/homebrew-tokenration) updating the cask's version and checksum. Merging that PR makes the release installable.
+Bump `SHORT_VERSION` in `scripts/common.sh`, add that version's section to `CHANGELOG.md`, and merge to `main`. The release workflow takes the release notes from that section, builds, tags, publishes the GitHub release with `TokenRation.zip`, and opens a pull request against the [tap](https://github.com/MilosRandelovic/homebrew-tokenration) updating the cask's version and checksum. Merging that PR makes the release installable, and it is the cask on the tap's `main` that the app's update check reads, so installed apps from 1.2.2 on announce the version only from then on (earlier builds announce it when its GitHub release is created).
 
 The job **fails if the version is already tagged**, so every push to `main` either publishes a release or goes red — a green run always means something shipped.
 

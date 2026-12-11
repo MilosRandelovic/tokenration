@@ -59,7 +59,7 @@ import UsageState
   /// at least one, so the UI has something coherent to show; Claude, the fallback, simply reports "not
   /// signed in" when it tries to fetch, and the line says nothing was detected rather than naming it as
   /// detected. `init` takes both from this one result, so it has no second list to log and cannot log the
-  /// Claude fallback as if detection had found it. Internal so a test can pin both, empty case included.
+  /// Claude fallback as if detection had found it. Internal so a test can pin the providers, empty case included.
   static func resolve(detected: [Provider]) -> (available: [Provider], summary: String) {
     guard !detected.isEmpty else { return ([.claude], "providers detected: none, showing claude") }
     return (detected, "providers detected: " + detected.map(\.rawValue).joined(separator: ", "))

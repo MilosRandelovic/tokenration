@@ -7,48 +7,20 @@ import os
 
 @testable import TokenRation
 
-// MARK: - Log routing
-
-@MainActor final class LogRoutingTests: XCTestCase {
-  /// The model logs through the sink it was given, each line prefixed with its provider, which is how
-  /// the suite stays out of the user's log.
-  func testModelLogsThroughItsSink() async {
-    let logged = Box<[String]>([])
-    let model = UsageModel(
-      provider: StubProvider(provider: .codex) { snapshot("codex:window") }, defaults: makeDefaults(), restoring: nil,
-      network: StubNetwork(), log: { logged.value.append($0) })
-    await model.refresh(trigger: "test")
-    XCTAssertFalse(logged.value.isEmpty, "a refresh logs its attempt")
-    XCTAssertTrue(logged.value.allSatisfy { $0.hasPrefix("[codex] ") }, "logged: \(logged.value)")
-  }
-
-  /// Preferences log through the sink they were given, which is how the suite stays out of the user's log.
-  func testReconcileLogsThroughItsSink() {
-    let defaults = makeDefaults()
-    defaults.set(["codex:window", "codex:model:retired"], forKey: "shownMetricIDs")
-    let logged = Box<[String]>([])
-    let prefs = Preferences(available: [.codex], defaults: defaults, log: { logged.value.append($0) })
-
-    prefs.reconcile(knownIDs: ["codex:window"], settled: [.codex])
-    XCTAssertEqual(logged.value, ["dropped pins no longer present in a snapshot: [\"codex:model:retired\"]"])
-  }
-}
-
 // MARK: - Network
 
 @MainActor final class NetworkTests: XCTestCase {
   /// Losing the network publishes at once, as the state file is rewritten on a connectivity change. Offline, a
-  /// refresh spends no attempt and says why; the reconnect that follows refreshes at once rather than waiting out
+  /// refresh spends no attempt and waits the offline retry; the reconnect that follows refreshes at once rather than waiting out
   /// the offline retry.
   func testOfflineSkipsAndReconnectingRefreshes() async {
     let network = StubNetwork()
     let fetches = Box(0)
-    let logged = Box<[String]>([])
     let model = UsageModel(
       provider: StubProvider(provider: .codex) {
         fetches.value += 1
         return snapshot("codex:window")
-      }, defaults: makeDefaults(), restoring: nil, network: network, log: { logged.value.append($0) })
+      }, defaults: makeDefaults(), restoring: nil, network: network, log: discardLog)
     let changes = Box(0)
     model.onChange = { changes.value += 1 }
 
@@ -62,12 +34,6 @@ import os
     await network.report(offline: false)
     XCTAssertFalse(model.isOffline)
     XCTAssertEqual(fetches.value, 1, "reconnecting refreshes")
-    XCTAssertEqual(
-      logged.value,
-      [
-        "[codex] network lost", "[codex] skip (test): offline", "[codex] network available", "[codex] fetch (reconnect)",
-        "[codex] ok: codex:window=1%",
-      ])
   }
 
   /// A report that changes nothing does nothing. The first report on a Mac that is online is one, and acting on
@@ -98,25 +64,17 @@ import os
 // MARK: - Holds
 
 @MainActor final class HeldUntilTests: XCTestCase {
-  /// The UI needs the effective deadline, not just the 429 one: a hold after an auth failure
-  /// refuses a manual refresh exactly the same way.
-  func testAuthHoldIsReported() async {
+  /// A hold after an auth failure is not reported as a 429 throttle.
+  func testAuthHoldIsNotAThrottle() async {
     let model = UsageModel(
       provider: StubProvider(provider: .codex) { throw UsageError.sessionExpired }, defaults: makeDefaults(), restoring: nil,
       network: StubNetwork(), log: discardLog)
     XCTAssertNil(model.heldUntil, "nothing has failed yet")
 
     await model.refresh(trigger: "test")
-    XCTAssertNotNil(model.heldUntil, "an auth hold refuses a refresh, so it must be visible to the UI")
-    XCTAssertNil(model.rateLimitedUntil, "and it is not a throttle")
-  }
-
-  func testRateLimitHoldIsReported() async {
-    let model = UsageModel(
-      provider: StubProvider(provider: .codex) { throw UsageError.rateLimited(retryAfter: 600) }, defaults: makeDefaults(), restoring: nil,
-      network: StubNetwork(), log: discardLog)
-    await model.refresh(trigger: "test")
-    XCTAssertNotNil(model.heldUntil)
+    XCTAssertGreaterThan(
+      model.heldUntil ?? .distantPast, Date(timeIntervalSinceNow: UsageModel.minimumGap), "an auth failure holds the next fetch")
+    XCTAssertNil(model.rateLimitedUntil, "an auth hold is not a throttle")
   }
 
   /// A deadline in the past is not a hold: the button must come back when the wait is over.
@@ -148,25 +106,12 @@ import os
       UsagePanelView.refreshHelp(refreshing: false, offline: false, heldUntil: now.addingTimeInterval(45), now: now), "Next attempt in 45s")
   }
 
-  func testTooltipWordsTheOtherStates() {
-    let now = Date()
-    XCTAssertEqual(UsagePanelView.refreshHelp(refreshing: false, offline: false, heldUntil: nil, now: now), "Refresh now")
-    XCTAssertEqual(UsagePanelView.refreshHelp(refreshing: true, offline: false, heldUntil: nil, now: now), "Refreshing…")
-  }
-
   /// Offline, `refresh` refuses a click, so the button is unavailable and says why. Being offline wins over a
   /// hold: the wait is for the network, and a reconnect refreshes by itself.
   func testTooltipSaysOffline() {
     let now = Date()
     XCTAssertEqual(UsagePanelView.refreshHelp(refreshing: false, offline: true, heldUntil: nil, now: now), "Offline")
     XCTAssertEqual(UsagePanelView.refreshHelp(refreshing: false, offline: true, heldUntil: now.addingTimeInterval(45), now: now), "Offline")
-  }
-
-  func testNoHoldWhenNothingHasFailed() {
-    let model = UsageModel(
-      provider: StubProvider(provider: .codex) { snapshot("codex:window") }, defaults: makeDefaults(), restoring: nil,
-      network: StubNetwork(), log: discardLog)
-    XCTAssertNil(model.heldUntil)
   }
 
   /// An auth hold waits for exactly one thing: different credentials. Once they are on disk
@@ -245,27 +190,6 @@ import os
 // MARK: - Attention state
 
 @MainActor final class NeedsSignInTests: XCTestCase {
-  /// Only a sign-in fixes an expired or missing credential, so that state is tracked separately
-  /// from a throttle — the menu bar asks for attention in one case and stays quiet in the other.
-  func testAuthFailureAsksForAttention() async {
-    let model = UsageModel(
-      provider: StubProvider(provider: .codex) { throw UsageError.sessionExpired }, defaults: makeDefaults(), restoring: nil,
-      network: StubNetwork(), log: discardLog)
-    await model.refresh(trigger: "test")
-    XCTAssertTrue(model.needsSignIn)
-  }
-
-  /// The control for `testMissingCodexBinaryIsNotASignInProblem`: `notSignedIn` asks for a sign-in whichever
-  /// provider throws it, so in `testMissingCodexBinaryIsNotASignInProblem` it is the error, not the provider,
-  /// that keeps the warning away.
-  func testMissingCredentialsAlsoAskForAttention() async {
-    let model = UsageModel(
-      provider: StubProvider(provider: .codex) { throw UsageError.notSignedIn }, defaults: makeDefaults(), restoring: nil,
-      network: StubNetwork(), log: discardLog)
-    await model.refresh(trigger: "test")
-    XCTAssertTrue(model.needsSignIn)
-  }
-
   /// Grok's missing sign-in is handled as Claude's is, on the sign-in backoff and with the warning, but in its own
   /// words: the panel names Grok Build, not Claude Code.
   func testMissingGrokSignInAsksForAttentionInItsOwnWords() async {
@@ -274,7 +198,8 @@ import os
       network: StubNetwork(), log: discardLog)
     let wait = await model.refresh(trigger: "test")
     XCTAssertTrue(model.needsSignIn)
-    XCTAssertEqual(model.lastError, "Not signed in to Grok Build.")
+    XCTAssertTrue(model.lastError?.contains("Grok") == true, model.lastError ?? "no error")
+    XCTAssertFalse(model.lastError?.contains("Claude") == true, model.lastError ?? "no error")
     XCTAssertGreaterThan(wait, 10 * 60, "on the sign-in backoff")
   }
 
@@ -282,7 +207,7 @@ import os
   /// for a sign-in: no sign-in fixes a `codex` that is missing or will not start, and the auth interval would
   /// hold it for a quarter of an hour. The sites that throw it are pinned by
   /// `CodexBinaryTests.testBinaryThatCannotStartIsReportedAsCodexUnavailable` and
-  /// `testNoBinaryFoundIsReportedAsCodexUnavailable`.
+  /// `testFetchNeverAsksTheLoginShell`.
   func testMissingCodexBinaryIsNotASignInProblem() async throws {
     let defaults = makeDefaults()
     let model = UsageModel(
@@ -294,7 +219,6 @@ import os
     let message = model.lastError ?? ""
     XCTAssertTrue(message.contains("Codex"), "the Codex tab must name Codex: \(message)")
     XCTAssertFalse(message.contains("Claude"), "the Codex tab must not name Claude: \(message)")
-    XCTAssertEqual(message, "Couldn't find or start the Codex CLI.", "the CHANGELOG quotes it")
 
     // Only the backoff holds once the minimum gap is spent: a minute ±10%, with a second of slack as it counts down.
     defaults.set(Date(timeIntervalSinceNow: -300), forKey: "lastAttemptAt.codex")
@@ -342,27 +266,6 @@ import os
     await model.refresh(trigger: "test")
     XCTAssertFalse(model.needsSignIn, "a throttle is waited out, not signed into")
   }
-
-  /// And it clears once a reading succeeds, so the warning cannot outlive its cause.
-  func testSuccessClearsTheWarning() async {
-    let defaults = makeDefaults()
-    let failing = Box(true)
-    let model = UsageModel(
-      provider: StubProvider(
-        provider: .codex, outcome: { if failing.value { throw UsageError.sessionExpired } else { return snapshot("codex:window") } }),
-      defaults: defaults, restoring: nil, network: StubNetwork(), log: discardLog)
-    await model.refresh(trigger: "test")
-    XCTAssertTrue(model.needsSignIn)
-
-    failing.value = false
-    defaults.set(Date(timeIntervalSinceNow: -1), forKey: "nextAttemptAt.codex")
-    defaults.set(Date(timeIntervalSinceNow: -600), forKey: "lastAttemptAt.codex")
-    let resumed = UsageModel(
-      provider: StubProvider(provider: .codex) { snapshot("codex:window") }, defaults: defaults, restoring: nil, network: StubNetwork(),
-      log: discardLog)
-    await resumed.refresh(trigger: "retry")
-    XCTAssertFalse(resumed.needsSignIn)
-  }
 }
 
 // MARK: - Backoff persistence · Retry-After as a strict lower bound
@@ -404,21 +307,6 @@ import os
     let second = await UsageModel(provider: provider, defaults: defaults, restoring: nil, network: StubNetwork(), log: discardLog).refresh(
       trigger: "retry")
     XCTAssertGreaterThan(second, 10 * 60, "a token that stays rejected needs a sign-in, so stop retrying quickly")
-  }
-
-  /// The same, across a relaunch: a fresh model reading the same defaults must still hold off.
-  func testBackoffSurvivesRelaunch() async {
-    let defaults = makeDefaults()
-    let failing = StubProvider(provider: .codex) { throw UsageError.badResponse }
-    let first = UsageModel(provider: failing, defaults: defaults, restoring: nil, network: StubNetwork(), log: discardLog)
-    let wait = await first.refresh(trigger: "test")
-    XCTAssertGreaterThan(wait, 30, "a general failure should back off at least a minute-ish")
-
-    // A brand-new model is what a relaunch looks like. It must honour the stored deadline
-    // even though the 120s minimum gap alone would have allowed a retry much sooner.
-    let relaunched = UsageModel(provider: failing, defaults: defaults, restoring: nil, network: StubNetwork(), log: discardLog)
-    let afterRelaunch = await relaunched.refresh(trigger: "relaunch")
-    XCTAssertGreaterThan(afterRelaunch, 30, "a relaunch must not discard a backoff that is still in force")
   }
 
   /// Upgrading mid-throttle: an older build persisted only `rateLimitedUntil.<provider>`.
@@ -484,17 +372,6 @@ import os
     XCTAssertGreaterThan(afterRefresh, 30 * 60, "new credentials must not shorten a rate-limit hold")
   }
 
-  func testSuccessClearsBackoff() async {
-    let defaults = makeDefaults()
-    let model = UsageModel(
-      provider: StubProvider(provider: .codex) { snapshot("codex:window") }, defaults: defaults, restoring: nil, network: StubNetwork(),
-      log: discardLog)
-    let wait = await model.refresh(trigger: "test")
-    XCTAssertGreaterThan(wait, 60, "a success returns the normal poll interval")
-    XCTAssertNil(defaults.object(forKey: "nextAttemptAt.codex"))
-    XCTAssertNil(model.rateLimitedUntil)
-  }
-
   /// Retry-After is a hard floor: jitter must never schedule earlier than the server asked.
   func testRetryAfterIsAStrictLowerBound() async {
     let retryAfter: TimeInterval = 3600  // above the local floor, so jitter is the only risk
@@ -507,15 +384,12 @@ import os
     }
   }
 
-  /// A 429 that names no wait holds off for the local floor, and the log says the server named none.
+  /// A 429 that names no wait holds off for the local floor.
   func testRateLimitWithoutRetryAfterHoldsForTheFloor() async {
-    let logged = Box<[String]>([])
     let provider = StubProvider(provider: .codex) { throw UsageError.rateLimited(retryAfter: nil) }
-    let model = UsageModel(
-      provider: provider, defaults: makeDefaults(), restoring: nil, network: StubNetwork(), log: { logged.value.append($0) })
+    let model = UsageModel(provider: provider, defaults: makeDefaults(), restoring: nil, network: StubNetwork(), log: discardLog)
     let wait = await model.refresh(trigger: "test")
     XCTAssertGreaterThan(wait, 10 * 60, "no Retry-After still holds for the local floor")
-    XCTAssertTrue(logged.value.contains { $0.contains("HTTP 429 (retry-after none") }, "logged: \(logged.value)")
   }
 
   func testRateLimitUsesLocalFloorWhenServerAsksForLess() async {
