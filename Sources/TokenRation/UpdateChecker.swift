@@ -133,8 +133,11 @@ package protocol UpdateNotifying: Sendable {
       return  // offline; try again next window
     }
     guard http.statusCode == 200 else {
+      // A refusal, a rate limit or a cask that moved gives the same answer until something changes on GitHub, and an
+      // unauthenticated caller has 60 requests an hour, so this waits the gap as an unreadable cask does.
+      defaults.set(Date(), forKey: Self.lastCheckKey)
       log("[update] check failed: HTTP \(http.statusCode)")
-      return  // rate-limited, or the cask moved
+      return
     }
     guard let cask = String(data: data, encoding: .utf8), let version = Self.caskVersion(in: cask) else {
       // A fetched cask changes only when the tap's cask is edited, so asking again before the gap, on every panel open, would
@@ -144,7 +147,7 @@ package protocol UpdateNotifying: Sendable {
       return
     }
 
-    // Record the check, so the next one waits for the gap; a failed fetch records nothing and retries at the next opportunity.
+    // Record the check, so the next one waits for the gap; a fetch that gets no response records nothing and retries at the next opportunity.
     defaults.set(Date(), forKey: Self.lastCheckKey)
     offeredVersion = version
     defaults.set(version, forKey: Self.offeredVersionKey)

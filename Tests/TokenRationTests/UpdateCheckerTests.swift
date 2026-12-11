@@ -201,12 +201,20 @@ private func caskAnswer(_ version: String) -> StubURLProtocol.Handler { StubURLP
     XCTAssertFalse(logged.value.contains { $0.contains("unreadable cask") }, "a status failure is not an unreadable cask: \(logged.value)")
   }
 
-  /// A refusal, a rate limit or a cask that moved is logged, not as an unreadable cask, and stays due.
-  func testRefusedCheckIsLoggedAndStaysDue() async {
+  /// A refusal, a rate limit or a cask that moved is logged, not as an unreadable cask, and spaces the next check, so a check
+  /// before the gap has passed asks GitHub nothing.
+  func testRefusedCheckIsLoggedAndSpacesTheNextCheck() async {
     let logged = Box<[String]>([])
-    let checker = makeChecker(answering: StubURLProtocol.respond(403), logged: logged)
+    let asked = Box(0)
+    let checker = makeChecker(
+      answering: { request in
+        asked.value += 1
+        return StubURLProtocol.respond(403)(request)
+      }, logged: logged)
     await checker.check()
-    XCTAssertTrue(checker.isDue)
+    await checker.check()
+    XCTAssertEqual(asked.value, 1, "a refused check must not ask GitHub again before the gap")
+    XCTAssertFalse(checker.isDue)
     XCTAssertFalse(logged.value.isEmpty, "logged")
     XCTAssertFalse(logged.value.contains { $0.contains("unreadable cask") }, "a status failure is not an unreadable cask: \(logged.value)")
   }
