@@ -9,9 +9,10 @@ import UsageState
 /// Independence matters: Claude and Codex have separate budgets and separate failure modes, so
 /// one being throttled or signed out must not stall the other.
 @Observable @MainActor final class ProvidersModel {
-  /// The providers the panel shows, in stable order: those set up on this Mac, or Claude alone when
-  /// neither is.
-  let available: [Provider]
+  /// The providers the panel shows, in stable order: those set up on this Mac, one signed in without its CLI when it is the
+  /// only one, or Claude alone when there is none. `hide(_:)` may drop one after launch. Never empty:
+  /// `resolve(detected:)` starts it with at least one, and the guard in `hide(_:)` keeps the last.
+  private(set) var available: [Provider]
   /// Which provider's tab the panel is showing.
   var selected: Provider
 
@@ -25,7 +26,7 @@ import UsageState
 
   /// Stand-ins in tests for each of these:
   /// - Parameters:
-  ///   - providers: What detection found: `Provider.detectAll(home:codex:)` in the app.
+  ///   - providers: What detection found: `Provider.detectAll(home:binDirectories:codex:log:)` in the app.
   ///   - published: The reading each model restores: `UsageStateStore.read(from:)` on `LiveDependencies.stateFile`, given through `AppDependencies.published`, in the app.
   ///   - makeProvider: Builds each provider: `makeProvider(_:dependencies:)` in the app.
   ///   - makeNetworkMonitor: Makes each model's network monitor: a new `SystemNetworkMonitor` in the app.
@@ -59,10 +60,25 @@ import UsageState
   /// at least one, so the UI has something coherent to show; Claude, the fallback, simply reports "not
   /// signed in" when it tries to fetch, and the line says nothing was detected rather than naming it as
   /// detected. `init` takes both from this one result, so it has no second list to log and cannot log the
-  /// Claude fallback as if detection had found it. Internal so a test can pin both, empty case included.
+  /// Claude fallback as if detection had found it. Internal so a test can pin the providers, empty case included.
   static func resolve(detected: [Provider]) -> (available: [Provider], summary: String) {
     guard !detected.isEmpty else { return ([.claude], "providers detected: none, showing claude") }
     return (detected, "providers detected: " + detected.map(\.rawValue).joined(separator: ", "))
+  }
+
+  /// Drops `provider` from the panel and stops polling it, for one that launch detection showed before it knew that its
+  /// CLI is missing. Returns false and changes nothing when no other provider is shown: with nothing to show in its
+  /// place, its own error says more than Claude's sign-in message would. `Provider.detectAll` applies the same rule at
+  /// launch: a signed-in provider without its CLI is shown only when nothing else is.
+  func hide(_ provider: Provider) -> Bool {
+    guard available.contains(provider), available.count > 1 else { return false }
+    available.removeAll { $0 == provider }
+    if selected == provider { selected = available[0] }
+    models.removeValue(forKey: provider)?.stop()
+    log("[\(provider.rawValue)] signed in, but its CLI was not found: tab hidden until the next launch")
+    publishState()
+    onChange?()
+    return true
   }
 
   // MARK: - Published state (for the bundled MCP server)

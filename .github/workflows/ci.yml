@@ -17,6 +17,9 @@ jobs:
     - name: Check formatting
       run: make lint
 
+    - name: Check shell scripts
+      run: make shellcheck
+
   build-test:
     runs-on: macos-latest
     steps:

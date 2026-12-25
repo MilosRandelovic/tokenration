@@ -5,7 +5,7 @@
 APP_NAME="TokenRation"
 MCP_NAME="tokenration-mcp"
 BUNDLE_ID="com.milosrandelovic.tokenration"
-SHORT_VERSION="1.2.1"
+SHORT_VERSION="1.2.2"
 BUILD_VERSION="1"
 MIN_MACOS="14.0"
 ICON_NAME="AppIcon"
@@ -15,7 +15,7 @@ ICON_NAME="AppIcon"
 assemble_bundle() {
   local root
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  cd "$root"
+  cd "$root" || return
 
   echo "==> Building release"
   # SwiftPM passes the deployment target to the linker but not the SDK version, so ld stamps
@@ -25,7 +25,8 @@ assemble_bundle() {
   local sdkVersion
   sdkVersion="$(xcrun --show-sdk-version)"
   swift build -c release -Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_MACOS" -Xlinker "$sdkVersion"
-  local binDir="$(swift build -c release --show-bin-path)"
+  local binDir
+  binDir="$(swift build -c release --show-bin-path)"
   local bin="$binDir/$APP_NAME"
 
   APP="$root/$APP_NAME.app"
@@ -58,4 +59,30 @@ assemble_bundle() {
 </dict>
 </plist>
 PLIST
+}
+
+# Updates the tap's cask for VERSION and SHA256, from the repository root, as release.sh runs it. The cask is TAP_CASK, or
+# ../homebrew-tokenration/Casks/tokenration.rb when TAP_CASK is unset.
+# - In GitHub Actions, with the cask present, update-cask.sh rewrites it; release.yml puts it in the tap's pull request.
+# - In a local run, with the cask present, update-cask.sh only prints it rewritten (--dry-run), so the sibling tap
+#   checkout is left as it was.
+# - A missing cask fails in GitHub Actions, or when TAP_CASK is set, so a release stops before its tag rather than
+#   releasing with no cask for the tap's pull request.
+# - A local run with no cask and no TAP_CASK says there is nothing to print, and succeeds.
+# Whatever update-cask.sh returns, this returns, so a cask it refuses fails here too.
+update_tap_cask() {
+  local version=$1 sha=$2 tapCask=${TAP_CASK:-}
+  local cask=${tapCask:-../homebrew-tokenration/Casks/tokenration.rb}
+  local scripts
+  scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [ -f "$cask" ] && [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    "$scripts/update-cask.sh" "$cask" "$version" "$sha"
+  elif [ -f "$cask" ]; then
+    "$scripts/update-cask.sh" --dry-run "$cask" "$version" "$sha"
+  elif [ -n "$tapCask" ] || [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    echo "ERROR: No cask at $cask." >&2
+    return 1
+  else
+    echo "==> No cask at $cask to print; release.yml writes the cask in the tap's pull request."
+  fi
 }

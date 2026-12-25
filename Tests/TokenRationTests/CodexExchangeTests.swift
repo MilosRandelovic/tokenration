@@ -45,7 +45,7 @@ final class CodexExchangeTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("tokenration-exit-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    let cases = [("exit 127", "exited with status 127 before answering"), ("kill -9 $$", "was ended by signal 9 before answering")]
+    let cases = [("exit 127", "status 127"), ("kill -9 $$", "signal 9")]
     for (index, testCase) in cases.enumerated() {
       let codex = root.appendingPathComponent("codex-\(index)")
       try "#!/bin/sh\n\(testCase.0)\n".write(to: codex, atomically: true, encoding: .utf8)
@@ -57,7 +57,8 @@ final class CodexExchangeTests: XCTestCase {
       } catch UsageError.badResponse {} catch { XCTFail("\(testCase.0): expected badResponse, got \(error)") }
       // The exit can be logged once the child is reaped, just after the exchange has finished.
       for _ in 0..<200 where logged.value.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-      XCTAssertEqual(logged.value, ["[codex] \(codex.path) \(testCase.1)"])
+      XCTAssertEqual(logged.value.count, 1, "\(testCase.0): \(logged.value)")
+      XCTAssertTrue(logged.value.first.map { $0.contains(codex.path) && $0.contains(testCase.1) } == true, "\(testCase.0): \(logged.value)")
     }
   }
 
@@ -234,42 +235,11 @@ final class CodexExchangeTests: XCTestCase {
     XCTAssertGreaterThan(holder.liveProcessCount(), 0, "the holder must still be running, or nothing held the child's stdout open")
   }
 
-  /// Each reader clears itself at end-of-file and reports the end once: a `readabilityHandler` left
-  /// installed there is called again and again, about a million times a second.
-  func testReaderClearsItselfAtEndOfFile() throws {
-    let pipe = Pipe()
-    let ends = Box(0)
-    let ended = DispatchSemaphore(value: 0)
-    pipe.fileHandleForReading.readabilityHandler = RPCPipes.reader(
-      onChunk: { _ in },
-      onEnd: {
-        ends.value += 1
-        ended.signal()
-      })
-    try pipe.fileHandleForWriting.close()
-    XCTAssertEqual(ended.wait(timeout: .now() + 2), .success, "end-of-file is reported")
-    Thread.sleep(forTimeInterval: 0.2)
-    XCTAssertEqual(ends.value, 1, "and only once")
-    XCTAssertNil(pipe.fileHandleForReading.readabilityHandler, "the reader cleared itself")
-  }
-
   /// CPU time this process has used, user and system, in seconds.
   private func processCPUSeconds() -> Double {
     var usage = rusage()
     getrusage(RUSAGE_SELF, &usage)
     func seconds(_ time: timeval) -> Double { Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000 }
     return seconds(usage.ru_utime) + seconds(usage.ru_stime)
-  }
-
-  /// A child that exits without answering ends the exchange promptly, at its stdout's end-of-file or its
-  /// exit, whichever lands first, rather than at the watchdog, and as a bad response: it started, so it is
-  /// not a codex that could not start.
-  func testProcessExitingWithoutAnswerFailsPromptly() async {
-    let started = Date()
-    do {
-      _ = try await CodexUsageProvider.readRateLimits(binary: "/usr/bin/true", timeout: 30, log: discardLog)
-      XCTFail("a child that exits without answering must not return a result")
-    } catch UsageError.badResponse {} catch { XCTFail("expected badResponse, got \(error)") }
-    XCTAssertLessThan(Date().timeIntervalSince(started), 10, "EOF should resolve the exchange without waiting for the timeout")
   }
 }

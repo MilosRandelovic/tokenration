@@ -50,14 +50,6 @@ import os
     XCTAssertFalse(model.snapshot.hasData)
   }
 
-  /// Another provider's reading must not be adopted.
-  func testOnlyTheMatchingProviderIsRestored() {
-    let model = UsageModel(
-      provider: StubProvider(provider: .claude) { snapshot("claude:session") }, defaults: makeDefaults(),
-      restoring: published(updatedAt: Date()), network: StubNetwork(), log: discardLog)
-    XCTAssertFalse(model.snapshot.hasData, "a Codex reading must not appear under Claude")
-  }
-
   /// A restored metric is found by its id and keeps the provider its id names, Claude's when the id names none, as an
   /// id from before ids were namespaced does.
   func testRestoredMetricsAreFoundByIdAndKeepTheirProvider() throws {

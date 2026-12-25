@@ -9,7 +9,6 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: write
-      pull-requests: write
     steps:
     - name: Checkout tokenration
       uses: actions/checkout@v7
@@ -29,8 +28,8 @@ jobs:
       id: version
       run: |
         VERSION=$(sed -n 's/^SHORT_VERSION="\(.*\)"$/\1/p' scripts/common.sh)
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
-        echo "tag=v$VERSION" >> $GITHUB_OUTPUT
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
         echo "Detected version: $VERSION"
 
     - name: Configure git
@@ -46,24 +45,16 @@ jobs:
         fi
         echo "Tag ${{ steps.version.outputs.tag }} is available."
 
-    - name: Get previous tag for release notes
-      id: previous_tag
-      run: |
-        git fetch --tags --prune-tags
-        PREVIOUS_TAG=$(git tag -l --sort=-version:refname | head -n1 || echo "")
-        echo "previous_tag=$PREVIOUS_TAG" >> $GITHUB_OUTPUT
-
-    - name: Generate release notes
+    # CHANGELOG.md is the one source of release notes, so a version with no section there stops the release here, before
+    # anything is built or tagged.
+    - name: Read release notes from the changelog
       id: release_notes
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
       run: |
-        PREVIOUS_TAG="${{ steps.previous_tag.outputs.previous_tag }}"
         NOTES_FILE="$RUNNER_TEMP/release-notes.md"
-        if [ -n "$PREVIOUS_TAG" ]; then
-          git log --no-merges --pretty=format:"- %s %h" "${PREVIOUS_TAG}..HEAD" > "$NOTES_FILE"
-        else
-          git log --no-merges --pretty=format:"- %s %h" -50 > "$NOTES_FILE"
-        fi
-        echo "notes_file=$NOTES_FILE" >> $GITHUB_OUTPUT
+        scripts/release-notes.sh "$VERSION" > "$NOTES_FILE"
+        echo "notes_file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
 
     # A release is always signed and notarized, so missing Apple secrets stop it here, before anything is built
     # or tagged.

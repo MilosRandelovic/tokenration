@@ -33,6 +33,8 @@ final class Box<T: Sendable>: Sendable {
     get { stored.withLock { $0 } }
     set { stored.withLock { $0 = newValue } }
   }
+  /// Appends under one lock, so concurrent appends cannot lose one as `value.append` can.
+  func append<Element: Sendable>(_ element: Element) where T == [Element] { stored.withLock { $0.append(element) } }
 }
 
 /// Mutable flag usable from a `@Sendable` closure.
@@ -78,7 +80,7 @@ func makeDefaults(_ name: String = UUID().uuidString) -> UserDefaults {
   return defaults
 }
 
-/// Removes `defaultsSuitesDirectory` when the run ends. A test sees the removal on a scratch directory; the
+/// Removes `defaultsSuitesDirectory` when the run ends. Nothing tests the removal, which review holds; the
 /// registration, `install(removing:)`, cannot be tested from inside the run it observes, which ends only
 /// after its last test.
 final class DefaultsSuitesCleanup: NSObject, XCTestObservation {
@@ -230,12 +232,13 @@ func fixtureRoots(under root: URL) -> CodexBinary.Roots {
 }
 
 /// Dependencies on fixtures of the test's own: `roots`, a login shell that is `loginShell` or one that does not exist,
-/// fresh defaults, a stub session, a stub network and notifier, and a Keychain tool under the roots' home.
-func makeDependencies(roots: CodexBinary.Roots, loginShell: URL? = nil, log: @escaping @Sendable (String) -> Void = discardLog)
-  -> AppDependencies
-{
+/// `defaults` or fresh ones, a stub session, a stub network and notifier, and a Keychain tool under the roots' home.
+func makeDependencies(
+  roots: CodexBinary.Roots, loginShell: URL? = nil, defaults: UserDefaults = makeDefaults(),
+  log: @escaping @Sendable (String) -> Void = discardLog
+) -> AppDependencies {
   AppDependencies(
-    roots: roots, loginShell: loginShell ?? roots.home.appendingPathComponent("no-shell"), defaults: makeDefaults(),
+    roots: roots, loginShell: loginShell ?? roots.home.appendingPathComponent("no-shell"), defaults: defaults,
     session: StubURLProtocol.session(answering: StubURLProtocol.respond(500)), log: log, published: nil, publish: { _ in },
     makeNetworkMonitor: { StubNetwork() }, notifier: SilentNotifier(), version: "1.0.0",
     keychainTool: roots.home.appendingPathComponent("security"))
@@ -262,15 +265,10 @@ enum ScriptFixture {
     var description: String { "\(script) did not exit within \(seconds) seconds" }
   }
 
-  /// Runs `executable` with `arguments` and waits for it to exit, with `stubs`, when given, first on `PATH`. A run still going
-  /// after `timeout` is killed together with what it started, through the process group it leads, and throws `Timeout`, named
-  /// `name` or else by the executable.
-  static func run(
-    _ executable: URL, arguments: [String], outputIn directory: URL, stubs: URL? = nil, extraEnvironment: [String: String] = [:],
-    named name: String? = nil, timeout: TimeInterval = 30
-  ) throws -> ScriptResult {
-    var environment = ProcessInfo.processInfo.environment.merging(extraEnvironment) { _, new in new }
-    if let stubs { environment["PATH"] = stubs.path + ":" + (environment["PATH"] ?? "/usr/bin:/bin") }
+  /// Runs `executable` with `arguments` and waits for it to exit. A run still going after 30 seconds is killed together with
+  /// what it started, through the process group it leads, and throws `Timeout`, named `name` or else by the executable.
+  static func run(_ executable: URL, arguments: [String], outputIn directory: URL, named name: String? = nil) throws -> ScriptResult {
+    let timeout: TimeInterval = 30
     let run = UUID().uuidString
     let standardOutput = directory.appendingPathComponent("stdout-\(run)")
     let standardError = directory.appendingPathComponent("stderr-\(run)")
@@ -284,7 +282,6 @@ enum ScriptFixture {
     let process = Process()
     process.executableURL = executable
     process.arguments = arguments
-    process.environment = environment
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = outputHandle
     process.standardError = errorHandle
@@ -302,15 +299,6 @@ enum ScriptFixture {
       standardError: try String(contentsOf: standardError, encoding: .utf8))
   }
 
-  /// Runs `arguments` with bash, as `run` does, naming a run that outlives `timeout` by the script it ran.
-  static func bash(
-    _ arguments: [String], outputIn directory: URL, stubs: URL? = nil, extraEnvironment: [String: String] = [:], timeout: TimeInterval = 30
-  ) throws -> ScriptResult {
-    try run(
-      URL(fileURLWithPath: "/bin/bash"), arguments: arguments, outputIn: directory, stubs: stubs, extraEnvironment: extraEnvironment,
-      named: arguments.first.map { URL(fileURLWithPath: $0).lastPathComponent }, timeout: timeout)
-  }
-
   static func writeExecutable(_ contents: String, to url: URL) throws {
     try Data(contents.utf8).write(to: url)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
@@ -325,4 +313,51 @@ extension XCTestCase {
     addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
     return directory
   }
+}
+
+/// A byte copy of `Casks/tokenration.rb` in homebrew-tokenration at 9ac30ee, the cask of 1.2.1. The update check reads this
+/// shape from the tap and `scripts/update-cask.sh` rewrites it, so their tests start from the real cask rather than one
+/// invented for them; a copy rather than a fetch, because a test never reaches the network.
+let tapCask = #"""
+  cask "tokenration" do
+    version "1.2.1"
+    # Set by TokenRation CI when a release is published — not edited by hand.
+    sha256 "97c187878df70855de6aff61ce1748bd605e92967c53d2a6f68933e150684464"
+
+    url "https://github.com/MilosRandelovic/tokenration/releases/download/v#{version}/TokenRation.zip"
+    name "TokenRation"
+    desc "Menu-bar gauge for Claude, Codex and Grok usage (session, weekly, spend)"
+    homepage "https://github.com/MilosRandelovic/tokenration"
+
+    livecheck do
+      url :url
+      strategy :github_latest
+    end
+
+    depends_on macos: :sonoma
+
+    app "TokenRation.app"
+    # Bundled MCP server, so agents can read usage without a second install.
+    binary "#{appdir}/TokenRation.app/Contents/MacOS/tokenration-mcp"
+
+    # Quit the running menu-bar app before replacing it, so an upgrade doesn't leave the old
+    # process running against a swapped-out bundle.
+    uninstall quit: "com.milosrandelovic.tokenration"
+
+    zap trash: "~/Library/Preferences/com.milosrandelovic.tokenration.plist"
+
+    caveats <<~EOS
+      To let coding agents read your usage, register the bundled MCP server:
+
+        claude mcp add tokenration -- tokenration-mcp
+        codex mcp add tokenration -- tokenration-mcp
+        grok mcp add tokenration tokenration-mcp
+    EOS
+  end
+
+  """#
+
+/// The tap's cask with its version line set to `version`; the checksum stays 1.2.1's.
+func caskOffering(_ version: String) -> String {
+  tapCask.replacingOccurrences(of: #"  version "1.2.1""#, with: #"  version "\#(version)""#)
 }

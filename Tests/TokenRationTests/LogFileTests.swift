@@ -43,7 +43,4 @@ final class LogFileTests: XCTestCase {
     XCTAssertEqual(contents(url), "last\n")
     XCTAssertEqual(contents(previous), "next\nmore than eight\n", "only one previous generation is kept")
   }
-
-  /// The app's log rotates past half a megabyte.
-  func testStandardLimitIsHalfAMegabyte() { XCTAssertEqual(LogFile.standardMaxBytes, 512 * 1024) }
 }

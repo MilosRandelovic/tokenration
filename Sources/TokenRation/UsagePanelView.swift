@@ -51,16 +51,16 @@ struct UsagePanelView: View {
       if providers.showsTabs { providerTabs }
       Divider()
       content
-      if updates.updateAvailable {
+      if let update = updates.availableUpdate {
         Divider()
-        updateBanner
+        updateBanner(update)
       }
       Divider()
       footer
     }
   }
 
-  /// One tab per detected provider. Only shown when both are set up.
+  /// One tab per detected provider. Only shown when more than one is set up.
   ///
   /// The system segmented control, deliberately: it is the standard way to switch between a few
   /// mutually exclusive views, and it picks up whatever the current OS does with selection and
@@ -119,16 +119,19 @@ struct UsagePanelView: View {
     }
   }
 
-  /// Shown only when a newer release exists — most users won't run `brew upgrade` unprompted.
-  private var updateBanner: some View {
+  /// Shown only when the cask offers a newer version — most users won't run `brew upgrade` unprompted. Both commands are
+  /// shown because `brew upgrade` refreshes taps only once a day by default, so on its own it can miss the cask.
+  private func updateBanner(_ update: AvailableUpdate) -> some View {
     HStack(spacing: 6) {
       Image(systemName: "arrow.down.circle.fill").foregroundStyle(.blue)
       VStack(alignment: .leading, spacing: 1) {
-        Text("Version \(updates.latestVersion ?? "") available").font(.caption.weight(.medium))
-        Text("brew upgrade tokenration").font(.caption2).monospaced().foregroundStyle(.secondary).textSelection(.enabled)
+        Text("Version \(update.version) available").font(.caption.weight(.medium))
+        ForEach(UpdateChecker.installCommands, id: \.self) { command in
+          Text(command).font(.caption2).monospaced().foregroundStyle(.secondary).textSelection(.enabled)
+        }
       }
       Spacer()
-      Link(destination: updates.releasesURL) { Image(systemName: "arrow.up.right.square") }.help("View release on GitHub")
+      Link(destination: update.releaseURL) { Image(systemName: "arrow.up.right.square") }.help("View release on GitHub")
     }
   }
 
@@ -243,16 +246,16 @@ struct UsagePanelView: View {
       appIcon(size: 48)
       Text("TokenRation").font(.headline)
       Text("Version \(Self.appVersion)").font(.caption).foregroundStyle(.secondary)
-      if updates.updateAvailable {
-        Link(destination: updates.releasesURL) {
-          Label("Version \(updates.latestVersion ?? "") available", systemImage: "arrow.down.circle.fill").font(.caption)
+      if let update = updates.availableUpdate {
+        Link(destination: update.releaseURL) {
+          Label("Version \(update.version) available", systemImage: "arrow.down.circle.fill").font(.caption)
         }
-      } else if updates.latestVersion != nil {
+      } else if updates.offeredVersion != nil {
         Label("Up to date", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
       }
       Text(
-        "Your Claude and Codex usage in the menu bar.\n\n" + "No separate sign-in: it reuses the credentials the Claude Code and Codex "
-          + "CLIs already store, and never changes them."
+        "Your Claude, Codex and Grok usage in the menu bar.\n\n" + "No separate sign-in: it reuses the sign-ins the Claude Code, Codex "
+          + "and Grok Build CLIs already store, and never changes them itself."
       ).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       Link("github.com/MilosRandelovic/tokenration", destination: URL(string: "https://github.com/MilosRandelovic/tokenration")!).font(
         .caption)

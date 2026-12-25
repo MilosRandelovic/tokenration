@@ -8,13 +8,15 @@ import Observation
   private(set) var shownMetricIDs: [String]
 
   @ObservationIgnored var onChange: (@MainActor () -> Void)?
+  /// Pins of a provider hidden after launch, out of the menu bar but written back by every save.
+  @ObservationIgnored private var hiddenPins: [String] = []
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let log: @Sendable (_ message: String) -> Void
   @ObservationIgnored private static let key = "shownMetricIDs"
 
   /// - Parameters:
-  ///   - available: the providers the panel shows: those set up on this Mac, or Claude alone when
-  ///     neither is. Pins are constrained to these, so a Codex-only machine never ends up with an
+  ///   - available: the providers the panel shows (`ProvidersModel.available`).
+  ///     Pins are constrained to these, so a Codex-only machine never ends up with an
   ///     unpinnable Claude placeholder in the menu bar (there'd be no Claude tab to unpin it from).
   ///     Falling back to Claude when the list is empty is a defence: `ProvidersModel.resolve` never hands over none.
   ///   - defaults: storage for the pin list; injectable for tests.
@@ -29,7 +31,7 @@ import Observation
     if shownMetricIDs != stored { defaults.set(shownMetricIDs, forKey: Self.key) }
   }
 
-  /// Drop pins belonging to providers that aren't set up, and guarantee at least one pin.
+  /// Drop pins belonging to providers the panel does not show, and guarantee at least one pin.
   /// Pins are filtered by *provider*, not by which metrics currently have data — metrics only
   /// appear after a fetch, so filtering on those would wrongly discard valid pins at launch.
   private static func sanitise(_ ids: [String], available: [Provider]) -> [String] {
@@ -38,6 +40,17 @@ import Observation
       return available.contains(owner)
     }
     return kept.isEmpty ? [available[0].defaultMetricID] : kept
+  }
+
+  /// Constrain the pins to `available` after the panel stopped showing a provider whose CLI was not found. The
+  /// dropped pins stay saved, whatever is pinned meanwhile: a search the login shell answered too late looks the
+  /// same as a missing CLI, and the next launch that finds the CLI shows them again.
+  func constrain(to available: [Provider]) {
+    let kept = Self.sanitise(shownMetricIDs, available: available)
+    guard kept != shownMetricIDs else { return }
+    hiddenPins += shownMetricIDs.filter { !kept.contains($0) }
+    shownMetricIDs = kept
+    onChange?()
   }
 
   /// Drop pins that a provider's *successful* snapshot no longer contains — a per-model limit
@@ -60,7 +73,7 @@ import Observation
     guard !resolved.isEmpty else { return }  // nothing valid to fall back to; keep as-is
     log("dropped pins no longer present in a snapshot: " + "\(Set(shownMetricIDs).subtracting(resolved).sorted())")
     shownMetricIDs = resolved
-    defaults.set(resolved, forKey: Self.key)
+    save()
     onChange?()
   }
 
@@ -71,7 +84,9 @@ import Observation
     var ids = shownMetricIDs
     if let index = ids.firstIndex(of: id) { if ids.count > 1 { ids.remove(at: index) } } else { ids.append(id) }
     shownMetricIDs = ids
-    defaults.set(ids, forKey: Self.key)
+    save()
     onChange?()
   }
+
+  private func save() { defaults.set(shownMetricIDs + hiddenPins, forKey: Self.key) }
 }

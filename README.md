@@ -8,14 +8,22 @@ Pin one metric for a single icon, or several to stack them. Each kind of limit h
 
 ## Install
 
-Requires macOS 14+ and at least one of the Claude Code, Codex or Grok Build CLIs, signed in. Claude Code counts as set up once its `~/.claude` directory exists, Codex once you have signed in to it, which by default leaves its credentials in `~/.codex/auth.json`, and Grok Build once `grok login` has left its sign-in in `~/.grok/auth.json`. Whichever are set up are detected automatically when TokenRation launches, so one set up later appears after a relaunch. Once Codex is set up, TokenRation looks for `codex` in:
+Requires macOS 14+ and at least one of the Claude Code, Codex or Grok Build CLIs, signed in. Each counts as set up once:
+
+- **Claude Code:** its `~/.claude` directory exists
+- **Codex:** you have signed in to it, which by default leaves its credentials in `~/.codex/auth.json`, and TokenRation can find `codex`
+- **Grok Build:** `grok login` has left its sign-in in `~/.grok/auth.json`, and TokenRation can find `grok`
+
+Whichever are set up are detected automatically when TokenRation launches, so one set up later appears after a relaunch, and the Codex or Grok tab goes at the next launch after you uninstall its CLI, Codex's a few seconds after that launch, once the search for `codex` has ended. A Codex or Grok Build that is signed in but not found still gets its panel when nothing else is set up: Codex's says the CLI is missing, while Grok's shows your usage until its token expires and only then says so. With both signed in, neither found and no Claude Code, only Codex keeps its panel.
+
+Once you have signed in to Codex, TokenRation looks for `codex` in:
 
 - the ChatGPT app in `/Applications`
 - the VS Code extension
 - Homebrew
 - a `PATH` your login profile sets, read through your login shell when that is zsh or bash; with tcsh or csh, this `PATH` is not searched at all
 
-A codex installed later in the ChatGPT app, the VS Code extension or Homebrew is found without a relaunch. One on a profile-set `PATH` is found at the next launch, if the profile answers within the few seconds TokenRation waits.
+A codex installed later is found at the next launch, one on a profile-set `PATH` only if the profile answers within the few seconds TokenRation waits. While the Codex tab is shown, one that turns up in any of the first three places, after an update or a new install, is found without a relaunch.
 
 A codex that only `.zshrc` or `.bashrc` puts on `PATH`, as nvm usually arranges, is not found unless a file your login shell reads, such as `~/.zprofile` or `~/.bash_profile`, puts its directory on `PATH` too. One installed with npm starts when its `node` sits beside it or in Homebrew's directories.
 
@@ -52,8 +60,9 @@ make build                      # compile
 make test                       # run the test suite
 make coverage                   # run it with coverage, failing below its floors
 make format                     # format the sources (CI fails on unformatted code)
+make shellcheck                 # check the scripts with shellcheck (CI fails on a finding)
 make app                        # TokenRation.app, ad-hoc signed (local use)
-make release                    # distributable build; notarized with a Developer ID cert
+make release                    # distributable build, notarized with a Developer ID cert; prints the cask it would write
 swift run TokenRation           # run from source (dies with the shell — fine for a quick check)
 ```
 
@@ -91,7 +100,7 @@ Sources/TokenRation/
 ├── MenuBarLayout.swift              the menu bar's naming and placement rules
 ├── StatusBarController.swift        menu-bar item + the custom dropdown panel
 ├── UsagePanelView.swift             SwiftUI panel: tabs, meters, pins, states, About
-├── UpdateChecker.swift              the GitHub release check
+├── UpdateChecker.swift              the update check: the version the Homebrew cask offers
 ├── RestoredSnapshot.swift           the last published reading, shown at a cold start
 └── UsageSnapshot.swift              value types the UI renders
 
@@ -103,7 +112,7 @@ Sources/TokenRationLive/             builds the real dependencies, the log inclu
 
 ## Releasing
 
-Bump `SHORT_VERSION` in `scripts/common.sh`, add that version's section to `CHANGELOG.md`, and merge to `main`. The release workflow builds, tags, publishes the GitHub release with `TokenRation.zip`, and opens a pull request against the [tap](https://github.com/MilosRandelovic/homebrew-tokenration) updating the cask's version and checksum. Merging that PR makes the release installable.
+Bump `SHORT_VERSION` in `scripts/common.sh`, add that version's section to `CHANGELOG.md`, and merge to `main`. The release workflow takes the release notes from that section, builds, tags, publishes the GitHub release with `TokenRation.zip`, and opens a pull request against the [tap](https://github.com/MilosRandelovic/homebrew-tokenration) updating the cask's version and checksum. Merging that PR makes the release installable, and it is the cask on the tap's `main` that the app's update check reads, so installed apps from 1.2.2 on announce the version only from then on (earlier builds announce it when its GitHub release is created).
 
 The job **fails if the version is already tagged**, so every push to `main` either publishes a release or goes red — a green run always means something shipped.
 

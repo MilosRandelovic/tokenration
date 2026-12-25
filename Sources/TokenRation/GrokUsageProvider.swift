@@ -124,9 +124,15 @@ struct GrokUsageProvider: UsageProviding {
     self.timeout = timeout
   }
 
-  /// Whether Grok Build is signed in on this Mac: its sign-in file exists, which `grok login` leaves. No process is
-  /// started and the file is not read, so detection costs nothing a Mac without Grok would notice.
-  static func isSetUp(home: URL) -> Bool { FileManager.default.fileExists(atPath: GrokSignIn.file(home: home).path) }
+  /// Whether Grok Build is signed in on this Mac: its sign-in file exists, which `grok login` leaves and uninstalling
+  /// Grok Build may leave behind. No process is started and the file is not read, so detection costs nothing a Mac
+  /// without Grok would notice.
+  static func isSignedIn(home: URL) -> Bool { FileManager.default.fileExists(atPath: GrokSignIn.file(home: home).path) }
+
+  /// The `grok` a fetch would start: the first of `binaries(home:binDirectories:)` that is there to run.
+  static func installedBinary(home: URL, binDirectories: [URL]) -> URL? {
+    binaries(home: home, binDirectories: binDirectories).first { CodexBinary.isLaunchable($0.path) }
+  }
 
   /// Where `grok` may be, in the order they are tried: where Grok Build's installer puts it and its updates keep it,
   /// then each of `binDirectories`, where Homebrew's `grok-build` cask links it.
@@ -212,8 +218,8 @@ struct GrokUsageProvider: UsageProviding {
   /// Starts `grok agent` and calls its `x.ai/billing` method, which answers from the same endpoint after Grok has
   /// renewed its token. Its update check is switched off, so this never updates Grok behind the user's back.
   private func askGrokBuild() async throws -> BillingResponse {
-    let candidates = Self.binaries(home: home, binDirectories: binDirectories)
-    guard let binary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
+    guard let binary = Self.installedBinary(home: home, binDirectories: binDirectories) else {
+      let candidates = Self.binaries(home: home, binDirectories: binDirectories)
       log("[grok] no grok at \(candidates.map(\.path).joined(separator: ", "))")
       throw UsageError.grokUnavailable
     }

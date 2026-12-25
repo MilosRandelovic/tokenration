@@ -17,20 +17,25 @@ struct CodexUsageProvider: UsageProviding {
   /// a fixture of a test's own in tests.
   var binaryResolver: CodexBinary.Resolver
 
-  /// Whether Codex is set up on this Mac: its credentials file exists, which signing in to Codex leaves by default.
-  /// A binary is then looked for in the background (`CodexBinary.Resolver.startDetection()`), whose result
-  /// does not decide the answer: a Mac signed in to Codex shows the Codex tab even with no codex yet, which
-  /// then reports `codexUnavailable` until one turns up where a fetch looks. The search runs all the same
-  /// because it is the one that may ask the login shell, and what the shell answers there is the only way a
-  /// fetch ever gets a codex only the shell can find. The first fetch waits for it, so it starts from what was
-  /// found, and the log says where codex is, or that none was found. The credentials come first, so a Mac
-  /// without Codex never starts the login shell.
-  func detectSetUp() -> Bool {
+  /// Whether Codex is signed in on this Mac: its credentials file exists, which signing in to Codex leaves by default
+  /// and uninstalling Codex may leave behind. A binary is then looked for in the background
+  /// (`CodexBinary.Resolver.startDetection()`), so launch never waits for the login shell; `AppDelegate` hides the
+  /// Codex tab if `isInstalled()` then says there is none. That search is the one that may ask the login shell, and
+  /// what the shell answers there is the only way a fetch ever gets a codex only the shell can find. The first fetch
+  /// waits for it, so it starts from what was found, and the log says where codex is, or that none was found. The
+  /// credentials come first, so a Mac without Codex never starts the login shell.
+  func detectSignIn() -> Bool {
     guard FileManager.default.fileExists(atPath: binaryResolver.roots.home.appendingPathComponent(".codex/auth.json").path) else {
       return false
     }
     binaryResolver.startDetection()
     return true
+  }
+
+  /// Whether there is a codex for a fetch to start, once launch detection's search has finished.
+  func isInstalled() async -> Bool {
+    await binaryResolver.detectionFinished()
+    return binaryResolver.forFetch() != nil
   }
 
   func fetch() async throws -> UsageSnapshot {
