@@ -9,8 +9,9 @@ import UsageState
 /// Independence matters: Claude and Codex have separate budgets and separate failure modes, so
 /// one being throttled or signed out must not stall the other.
 @Observable @MainActor final class ProvidersModel {
-  /// The providers the panel shows, in stable order: those set up on this Mac, or Claude alone when
-  /// none is. Never empty.
+  /// The providers the panel shows, in stable order: those set up on this Mac, one signed in without its CLI when it is the
+  /// only one, or Claude alone when there is none. `hide(_:)` may drop one after launch. Never empty:
+  /// `resolve(detected:)` starts it with at least one, and the guard in `hide(_:)` keeps the last.
   private(set) var available: [Provider]
   /// Which provider's tab the panel is showing.
   var selected: Provider
@@ -67,7 +68,8 @@ import UsageState
 
   /// Drops `provider` from the panel and stops polling it, for one that launch detection showed before it knew that its
   /// CLI is missing. Returns false and changes nothing when no other provider is shown: with nothing to show in its
-  /// place, its own error says more than Claude's sign-in message would.
+  /// place, its own error says more than Claude's sign-in message would. `Provider.detectAll` applies the same rule at
+  /// launch: a signed-in provider without its CLI is shown only when nothing else is.
   func hide(_ provider: Provider) -> Bool {
     guard available.contains(provider), available.count > 1 else { return false }
     available.removeAll { $0 == provider }

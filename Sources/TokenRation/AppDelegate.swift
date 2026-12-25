@@ -4,7 +4,9 @@ import UsageState
 /// Wires the providers, preferences, and status-bar controller together, and starts polling.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
   private let log: @Sendable (_ message: String) -> Void
+  /// Internal so a test can read it.
   let providers: ProvidersModel
+  /// Internal so a test can read it.
   let prefs: Preferences
   /// The provider detection ran on, whose search decides whether the Codex tab stays.
   private let codex: CodexUsageProvider

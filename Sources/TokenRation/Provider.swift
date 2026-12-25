@@ -16,16 +16,23 @@ enum Provider: String, CaseIterable, Sendable {
   }
 
   /// The launch's one detection: the providers set up on this Mac, in a stable order. Grok needs its sign-in and a
-  /// `grok` to run, except that a sign-in alone counts when nothing else is set up, so the panel says what is wrong
-  /// with Grok rather than falling back to Claude. Codex counts whenever its credentials exist; the app hides it
-  /// later if the search finds no codex (see `CodexUsageProvider.detectSetUp()`). Filesystem checks: when Codex's
+  /// `grok` to run, except that a sign-in alone counts when nothing else is set up: rather than fall back to Claude, the
+  /// panel then shows Grok's usage while its token is current and names the missing CLI only once the token has expired.
+  /// Codex counts whenever its credentials exist; the app hides it later if the search finds no codex (see
+  /// `CodexUsageProvider.detectSignIn()`). `ProvidersModel.hide(_:)` applies the same rule at that later moment: a
+  /// signed-in provider without its CLI is shown only when nothing else is. Filesystem checks: when Codex's
   /// credentials exist, Codex's check also starts a search for codex in the background, which may ask the login
   /// shell, within the bound that `CodexBinary.loginShellDeadline` documents, because codex on a `PATH` only a
   /// shell profile sets is findable no other way. Asking runs the user's login profile, so this runs once,
-  /// where the app is wired together. Never itself prompts for Keychain access. `home` is where the Claude
-  /// check looks for Claude Code's `.claude` directory and the Grok check for Grok Build, which Homebrew may have
-  /// linked in `binDirectories`, and `codex` runs Codex's check, `detectSetUp()`. The app passes its roots' home and bin directories, and a provider on `AppDependencies.codexResolver`,
-  /// the resolver every fetch uses; a test passes a fixture home and its own.
+  /// where the app is wired together. Never itself prompts for Keychain access.
+  /// - Parameters:
+  ///   - home: Where the Claude check looks for Claude Code's `.claude` directory and the Grok check for Grok Build:
+  ///     the roots' home in the app, a fixture in tests.
+  ///   - binDirectories: Where Homebrew may have linked `grok`: the roots' bin directories in the app.
+  ///   - codex: Runs Codex's check, `detectSignIn()`: in the app, a provider on `AppDependencies.codexResolver`, the
+  ///     resolver every fetch uses.
+  ///   - log: Records where `grok` was looked for when Grok is signed in without one: the app's log.
+  /// - Returns: The providers detected, empty when none is.
   static func detectAll(home: URL, binDirectories: [URL], codex: CodexUsageProvider, log: (_ message: String) -> Void) -> [Provider] {
     let grokIsSignedIn = GrokUsageProvider.isSignedIn(home: home)
     let grok = GrokUsageProvider.installedBinary(home: home, binDirectories: binDirectories)
@@ -39,7 +46,7 @@ enum Provider: String, CaseIterable, Sendable {
         // Claude Code's config directory; the token itself lives in the Keychain, which we
         // deliberately don't touch until an actual fetch.
         FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude").path)
-      case .codex: codex.detectSetUp()
+      case .codex: codex.detectSignIn()
       case .grok: grokIsSignedIn && grok != nil
       }
     }

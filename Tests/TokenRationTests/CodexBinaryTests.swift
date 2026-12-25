@@ -634,7 +634,7 @@ final class CodexBinaryTests: XCTestCase {
     try makeCredentials(under: root)
     let logged = Box<[String]>([])
     let shared = resolver(roots: roots(under: root), shell: fixture.shell, logged: logged)
-    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp())
+    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSignIn())
     await shared.detectionFinished()
     XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.marker.path), "detection asks the shell when nothing else has codex")
     XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
@@ -648,19 +648,19 @@ final class CodexBinaryTests: XCTestCase {
     let root = try makeRoot()
     let fixture = try makeMarkerShell(under: root)
     let shared = resolver(roots: roots(under: root), shell: fixture.shell)
-    XCTAssertFalse(CodexUsageProvider(binaryResolver: shared).detectSetUp())
+    XCTAssertFalse(CodexUsageProvider(binaryResolver: shared).detectSignIn())
     // Returns at once when no search was started; a search started anyway would leave the marker by then.
     await shared.detectionFinished()
     XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.marker.path), "no credentials, no shell")
   }
 
-  /// When Codex is the only provider its tab stays without a codex, and a codex installed later where a fetch looks is
-  /// found without a relaunch.
+  /// After a launch search that found no codex, one installed later where a fetch looks is found and launched by the
+  /// next fetch, without a relaunch.
   func testCodexInstalledAfterLaunchIsFound() async throws {
     let root = try makeRoot()
     try makeCredentials(under: root)
     let shared = resolver(roots: roots(under: root))
-    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp())
+    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSignIn())
     await shared.detectionFinished()
 
     let poller = CodexUsageProvider(timeout: 5, binaryResolver: shared)
@@ -692,7 +692,7 @@ final class CodexBinaryTests: XCTestCase {
     let shared = resolver(roots: roots(under: root), shell: fixture.url, logged: logged, shellDeadline: 1)
     let provider = CodexUsageProvider(binaryResolver: shared)
     let installed = Box<Bool?>(nil)
-    XCTAssertTrue(returns(within: 0.5) { installed.value = provider.detectSetUp() }, "detection must not wait for the shell")
+    XCTAssertTrue(returns(within: 0.5) { installed.value = provider.detectSignIn() }, "detection must not wait for the shell")
     XCTAssertEqual(installed.value, true, "signed in to Codex, so its tab is shown while the search runs")
     let started = Date()
     await shared.detectionFinished()
@@ -711,7 +711,7 @@ final class CodexBinaryTests: XCTestCase {
     let fixture = try makeMarkerShell(under: root, answeringAfter: 1)
     try makeCredentials(under: root)
     let shared = resolver(roots: roots(under: root), shell: fixture.shell)
-    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp())
+    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSignIn())
     do {
       _ = try await CodexUsageProvider(timeout: 5, binaryResolver: shared).fetch()
       XCTFail("the fixture codex answers nothing, so the fetch must fail")
@@ -737,7 +737,7 @@ final class CodexBinaryTests: XCTestCase {
     try makeCredentials(under: root)
     let logged = Box<[String]>([])
     let shared = resolver(roots: roots(under: root), shell: fixture.shell, logged: logged)
-    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp())
+    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSignIn())
     await shared.detectionFinished()
     try FileManager.default.removeItem(at: fixture.marker)
 
@@ -771,7 +771,7 @@ final class CodexBinaryTests: XCTestCase {
     try makeCredentials(under: root)
     let logged = Box<[String]>([])
     let shared = resolver(roots: roots(under: root), shell: fixture.shell, logged: logged)
-    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp())
+    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSignIn())
     await shared.detectionFinished()
 
     try FileManager.default.removeItem(atPath: fixture.answer)
@@ -811,7 +811,8 @@ final class CodexBinaryTests: XCTestCase {
   /// Detection reports each provider set up: Claude by Claude Code's `.claude` directory under the home it
   /// is given, Codex by the provider's own check, its credentials under its resolver's roots, after which
   /// the search may ask the login shell. The two homes differ, so a check that looked in the other's would
-  /// fail.
+  /// fail. Grok needs both its sign-in and a `grok` to run, so neither alone shows it, except that its sign-in alone
+  /// does when nothing else is set up.
   func testDetectionReportsEachProviderSetUp() async throws {
     let root = try makeRoot()
     let home = root.appendingPathComponent("claude-home")
@@ -837,15 +838,18 @@ final class CodexBinaryTests: XCTestCase {
     try FileManager.default.removeItem(at: claude)
     XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex])
 
-    try FileManager.default.createDirectory(at: home.appendingPathComponent(".grok"), withIntermediateDirectories: true)
-    try Data("{}".utf8).write(to: GrokSignIn.file(home: home))
+    _ = try makeExecutable("grok-homebrew/grok", under: root)
     XCTAssertEqual(
       Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex],
-      "a sign-in an uninstalled Grok Build left behind")
-    _ = try makeExecutable("grok-homebrew/grok", under: root)
+      "a Grok Build that is not signed in")
+    try FileManager.default.createDirectory(at: home.appendingPathComponent(".grok"), withIntermediateDirectories: true)
+    try Data("{}".utf8).write(to: GrokSignIn.file(home: home))
     XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex, .grok])
 
     try FileManager.default.removeItem(at: homebrew)
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex],
+      "a sign-in an uninstalled Grok Build left behind")
     try FileManager.default.removeItem(at: root.appendingPathComponent("home/.codex/auth.json"))
     XCTAssertEqual(
       Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.grok],

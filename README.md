@@ -8,14 +8,22 @@ Pin one metric for a single icon, or several to stack them. Each kind of limit h
 
 ## Install
 
-Requires macOS 14+ and at least one of the Claude Code, Codex or Grok Build CLIs, signed in. Claude Code counts as set up once its `~/.claude` directory exists, Codex once you have signed in to it, which by default leaves its credentials in `~/.codex/auth.json`, and TokenRation can find `codex`, and Grok Build once `grok login` has left its sign-in in `~/.grok/auth.json` and TokenRation can find `grok`. Whichever are set up are detected automatically when TokenRation launches, so one set up later appears after a relaunch. A Codex or Grok Build that is signed in but not found still gets its panel when nothing else is set up, so you can see what is wrong. Once you have signed in to Codex, TokenRation looks for `codex` in:
+Requires macOS 14+ and at least one of the Claude Code, Codex or Grok Build CLIs, signed in. Each counts as set up once:
+
+- **Claude Code:** its `~/.claude` directory exists
+- **Codex:** you have signed in to it, which by default leaves its credentials in `~/.codex/auth.json`, and TokenRation can find `codex`
+- **Grok Build:** `grok login` has left its sign-in in `~/.grok/auth.json`, and TokenRation can find `grok`
+
+Whichever are set up are detected automatically when TokenRation launches, so one set up later appears after a relaunch, and the Codex or Grok tab goes at the next launch after you uninstall its CLI. A Codex or Grok Build that is signed in but not found still gets its panel when nothing else is set up: Codex's says the CLI is missing, while Grok's shows your usage until its token expires and only then says so. With both signed in and neither found, only Codex keeps its panel.
+
+Once you have signed in to Codex, TokenRation looks for `codex` in:
 
 - the ChatGPT app in `/Applications`
 - the VS Code extension
 - Homebrew
 - a `PATH` your login profile sets, read through your login shell when that is zsh or bash; with tcsh or csh, this `PATH` is not searched at all
 
-The Codex tab goes away if none of these has it, and a codex installed later is found at the next launch, one on a profile-set `PATH` only if the profile answers within the few seconds TokenRation waits. A codex that an update moves to another of the first three places is found without a relaunch.
+The Codex tab goes away if none of these has it, and a codex installed later is found at the next launch, one on a profile-set `PATH` only if the profile answers within the few seconds TokenRation waits. When Codex is the only one set up, its panel stays, and a codex installed later in one of the first three places is found without a relaunch. A codex that an update moves to another of the first three places is found without a relaunch.
 
 A codex that only `.zshrc` or `.bashrc` puts on `PATH`, as nvm usually arranges, is not found unless a file your login shell reads, such as `~/.zprofile` or `~/.bash_profile`, puts its directory on `PATH` too. One installed with npm starts when its `node` sits beside it or in Homebrew's directories.
 

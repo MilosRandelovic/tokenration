@@ -131,7 +131,7 @@ struct GrokUsageProvider: UsageProviding {
 
   /// The `grok` a fetch would start: the first of `binaries(home:binDirectories:)` that is there to run.
   static func installedBinary(home: URL, binDirectories: [URL]) -> URL? {
-    binaries(home: home, binDirectories: binDirectories).first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    binaries(home: home, binDirectories: binDirectories).first { CodexBinary.isLaunchable($0.path) }
   }
 
   /// Where `grok` may be, in the order they are tried: where Grok Build's installer puts it and its updates keep it,

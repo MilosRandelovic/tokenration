@@ -230,12 +230,13 @@ func fixtureRoots(under root: URL) -> CodexBinary.Roots {
 }
 
 /// Dependencies on fixtures of the test's own: `roots`, a login shell that is `loginShell` or one that does not exist,
-/// fresh defaults, a stub session, a stub network and notifier, and a Keychain tool under the roots' home.
-func makeDependencies(roots: CodexBinary.Roots, loginShell: URL? = nil, log: @escaping @Sendable (String) -> Void = discardLog)
-  -> AppDependencies
-{
+/// `defaults` or fresh ones, a stub session, a stub network and notifier, and a Keychain tool under the roots' home.
+func makeDependencies(
+  roots: CodexBinary.Roots, loginShell: URL? = nil, defaults: UserDefaults = makeDefaults(),
+  log: @escaping @Sendable (String) -> Void = discardLog
+) -> AppDependencies {
   AppDependencies(
-    roots: roots, loginShell: loginShell ?? roots.home.appendingPathComponent("no-shell"), defaults: makeDefaults(),
+    roots: roots, loginShell: loginShell ?? roots.home.appendingPathComponent("no-shell"), defaults: defaults,
     session: StubURLProtocol.session(answering: StubURLProtocol.respond(500)), log: log, published: nil, publish: { _ in },
     makeNetworkMonitor: { StubNetwork() }, notifier: SilentNotifier(), version: "1.0.0",
     keychainTool: roots.home.appendingPathComponent("security"))

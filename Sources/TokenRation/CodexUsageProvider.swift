@@ -22,9 +22,9 @@ struct CodexUsageProvider: UsageProviding {
   /// (`CodexBinary.Resolver.startDetection()`), so launch never waits for the login shell; `AppDelegate` hides the
   /// Codex tab if `isInstalled()` then says there is none. That search is the one that may ask the login shell, and
   /// what the shell answers there is the only way a fetch ever gets a codex only the shell can find. The first fetch
-  /// waits for it, so it starts from what was found, and the log says where codex is, or that none was found. The credentials come first, so a Mac
-  /// without Codex never starts the login shell.
-  func detectSetUp() -> Bool {
+  /// waits for it, so it starts from what was found, and the log says where codex is, or that none was found. The
+  /// credentials come first, so a Mac without Codex never starts the login shell.
+  func detectSignIn() -> Bool {
     guard FileManager.default.fileExists(atPath: binaryResolver.roots.home.appendingPathComponent(".codex/auth.json").path) else {
       return false
     }
