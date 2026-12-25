@@ -20,7 +20,7 @@ It reads the usage of the coding CLIs you already have, so you also need at leas
 
 Open TokenRation, and it shows whichever of the three it finds. If you use Claude Code, click **Always Allow** on the one-time Keychain prompt, which lets TokenRation read the access token Claude Code saved there.
 
-If one of them is missing from the panel, see [How the CLIs are found](#how-the-clis-are-found).
+If one of them is missing from the panel, or its panel says the CLI is missing, see [How the CLIs are found](#how-the-clis-are-found).
 
 ## Agent access (MCP)
 
@@ -38,19 +38,21 @@ It **only reads** the app's published reading (`~/Library/Application Support/To
 
 ## How the CLIs are found
 
-TokenRation looks for each CLI when it launches, so relaunch it after you install or sign in to one.
+TokenRation checks which of the three are set up when it launches, so one you set up later appears after a relaunch.
 
-| CLI | Shown when |
+| CLI | Counts as set up when |
 | --- | --- |
 | Claude Code | `~/.claude` exists |
 | Codex | you have signed in, which by default leaves `~/.codex/auth.json`, and `codex` is found |
 | Grok Build | `grok login` has left `~/.grok/auth.json`, and `grok` is found |
 
-**Where `codex` is looked for:** the ChatGPT app in `/Applications`, the VS Code extension, Homebrew, and then the `PATH` your login profile sets. That `PATH` is read through your login shell, zsh or bash but not tcsh or csh, and only if the profile answers within a few seconds. If only `.zshrc` or `.bashrc` puts `codex` on your `PATH`, as nvm usually arranges, add its directory in `~/.zprofile` or `~/.bash_profile` too. A `codex` installed with npm also needs its `node` beside it or in Homebrew's directories.
+**Signed in but not found:** the Codex or Grok tab is hidden, unless nothing else is set up. Then Codex's panel says the CLI is missing, and Grok's shows your usage until its token expires and only then says so. With both signed in, neither found and no Claude Code, only Codex keeps its panel.
+
+**Where `codex` is looked for:** the ChatGPT app in `/Applications`, the VS Code extension, Homebrew, and then the `PATH` your login profile sets. That `PATH` is read through your login shell, zsh or bash but not tcsh or csh, and only if the profile answers within a few seconds. If only `.zshrc` or `.bashrc` puts `codex` on your `PATH`, as nvm usually arranges, add its directory in a file your login shell reads too, such as `~/.zprofile` or `~/.bash_profile`. A `codex` installed with npm also needs its `node` beside it or in Homebrew's directories.
 
 **Where `grok` is looked for:** `~/.grok/bin`, where Grok Build's installer puts it, and `/opt/homebrew/bin` and `/usr/local/bin`, where Homebrew's `grok-build` cask links it.
 
-**After you uninstall one:** the Codex or Grok tab goes at the next launch, Codex's a few seconds in, once the search for it has ended. If nothing else is set up, the panel stays: Codex's says the CLI is missing, and Grok's shows your usage until its token expires and only then says so. With both signed in, neither found and no Claude Code, only Codex keeps its panel.
+**After you uninstall one:** the Codex or Grok tab goes at the next launch, Codex's a few seconds in, once the search for it has ended.
 
 **While the Codex tab is shown**, a `codex` that turns up in the ChatGPT app, the VS Code extension or Homebrew, after an update or a new install, is found without a relaunch.
 
