@@ -91,13 +91,6 @@ final class GrokUsageProviderTests: XCTestCase {
 
   // MARK: Detection and sign-in
 
-  /// Grok counts as set up once its sign-in file exists, and not before.
-  func testSetUpOnceSignedIn() throws {
-    XCTAssertFalse(GrokUsageProvider.isSetUp(home: home))
-    try signIn(expiresIn: 3600)
-    XCTAssertTrue(GrokUsageProvider.isSetUp(home: home))
-  }
-
   /// Of several xAI sign-ins the one that lasts longest is used, and its expiry is read through Grok's microseconds.
   /// Only an xAI sign-in can read billing, so an API key, an enterprise identity provider's token and a legacy web
   /// login are passed over however long they last, as is an empty token.

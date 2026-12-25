@@ -150,9 +150,8 @@ package enum CodexBinary {
     /// not found once that one goes; and a Mac whose launch lookup found no codex misses one that later
     /// appears only on a profile-set `PATH` until a relaunch.
     func forFetch() -> String? {
-      // An empty cache means the last search missed, detection's included: the Codex tab is shown
-      // whenever Codex's credentials exist, found binary or not. Log the path found now, or the log's
-      // last word on codex is that miss.
+      // An empty cache means the last search missed, detection's included: a Codex tab that is the only one
+      // stays without a codex. Log the path found now, or the log's last word on codex is that miss.
       let followsAMiss = cache.withLock { $0 } == nil
       let found = revalidate(search: {
         CodexBinary.search(

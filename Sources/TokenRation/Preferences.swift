@@ -40,6 +40,16 @@ import Observation
     return kept.isEmpty ? [available[0].defaultMetricID] : kept
   }
 
+  /// Constrain the pins to `available` after the panel stopped showing a provider whose CLI was not found. Not
+  /// persisted: a search the login shell answered too late looks the same, and the next launch that finds the CLI
+  /// brings the pins back.
+  func constrain(to available: [Provider]) {
+    let kept = Self.sanitise(shownMetricIDs, available: available)
+    guard kept != shownMetricIDs else { return }
+    shownMetricIDs = kept
+    onChange?()
+  }
+
   /// Drop pins that a provider's *successful* snapshot no longer contains — a per-model limit
   /// that was renamed or retired, say. Provider-level sanitising can't catch those: the metric
   /// vanishes while its provider stays available, so the menu bar kept rendering a placeholder

@@ -654,14 +654,13 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.marker.path), "no credentials, no shell")
   }
 
-  /// A Mac signed in to Codex shows the Codex tab even when no codex is found at launch, so the tab says
-  /// what is wrong rather than falling back to Claude's sign-in wording, and a codex installed later where a
-  /// fetch looks is found without a relaunch.
-  func testCodexIsShownWhenSignedInWithoutABinary() async throws {
+  /// When Codex is the only provider its tab stays without a codex, and a codex installed later where a fetch looks is
+  /// found without a relaunch.
+  func testCodexInstalledAfterLaunchIsFound() async throws {
     let root = try makeRoot()
     try makeCredentials(under: root)
     let shared = resolver(roots: roots(under: root))
-    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp(), "signed in to Codex, so its tab is shown")
+    XCTAssertTrue(CodexUsageProvider(binaryResolver: shared).detectSetUp())
     await shared.detectionFinished()
 
     let poller = CodexUsageProvider(timeout: 5, binaryResolver: shared)
@@ -670,7 +669,7 @@ final class CodexBinaryTests: XCTestCase {
       XCTFail("with no codex anywhere, a fetch must find none")
     } catch UsageError.codexUnavailable {} catch { XCTFail("expected codexUnavailable, got \(error)") }
 
-    let installed = try makeExecutable("opt/homebrew/bin/codex", under: root)
+    _ = try makeExecutable("opt/homebrew/bin/codex", under: root)
     do {
       _ = try await poller.fetch()
       XCTFail("the fixture codex answers nothing, so the fetch must fail")
@@ -680,8 +679,7 @@ final class CodexBinaryTests: XCTestCase {
   }
 
   /// A profile that hangs costs the launch nothing: detection returns on the credentials alone and the search
-  /// runs in the background, where it gives the shell its deadline and then ends it. The Codex tab is shown
-  /// without a codex rather than the app stalled.
+  /// runs in the background, where it gives the shell its deadline and then ends it.
   func testDetectionGivesUpOnAShellThatNeverAnswers() async throws {
     let root = try makeRoot()
     let fixture = try HangingFixture()
@@ -695,7 +693,7 @@ final class CodexBinaryTests: XCTestCase {
     let provider = CodexUsageProvider(binaryResolver: shared)
     let installed = Box<Bool?>(nil)
     XCTAssertTrue(returns(within: 0.5) { installed.value = provider.detectSetUp() }, "detection must not wait for the shell")
-    XCTAssertEqual(installed.value, true, "signed in to Codex, so its tab is shown")
+    XCTAssertEqual(installed.value, true, "signed in to Codex, so its tab is shown while the search runs")
     let started = Date()
     await shared.detectionFinished()
     XCTAssertLessThan(Date().timeIntervalSince(started), 1 + 2 * CodexBinary.loginShellTerminationGrace + 1, "the search gives up in time")
@@ -818,29 +816,39 @@ final class CodexBinaryTests: XCTestCase {
     let root = try makeRoot()
     let home = root.appendingPathComponent("claude-home")
     let claude = home.appendingPathComponent(".claude")
+    let homebrew = root.appendingPathComponent("grok-homebrew")
     let fixture = try makeMarkerShell(under: root)
     let logged = Box<[String]>([])
     let codex = CodexUsageProvider(binaryResolver: resolver(roots: roots(under: root), shell: fixture.shell, logged: logged))
-    XCTAssertEqual(Provider.detectAll(home: home, codex: codex), [], "nothing set up")
+    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [], "nothing set up")
     await codex.binaryResolver.detectionFinished()
     XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.marker.path), "without Codex's credentials the shell is never asked")
 
     try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
-    XCTAssertEqual(Provider.detectAll(home: home, codex: codex), [.claude])
+    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.claude])
 
     try makeCredentials(under: root)
-    XCTAssertEqual(Provider.detectAll(home: home, codex: codex), [.claude, .codex])
+    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.claude, .codex])
     await codex.binaryResolver.detectionFinished()
     XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.marker.path), "with Codex's credentials the shell is asked")
     XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
     XCTAssertTrue(logged.value.first?.contains(fixture.answer) == true, "found through the login shell: \(logged.value)")
 
     try FileManager.default.removeItem(at: claude)
-    XCTAssertEqual(Provider.detectAll(home: home, codex: codex), [.codex])
+    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.codex])
 
     try FileManager.default.createDirectory(at: home.appendingPathComponent(".grok"), withIntermediateDirectories: true)
     try Data("{}".utf8).write(to: GrokSignIn.file(home: home))
-    XCTAssertEqual(Provider.detectAll(home: home, codex: codex), [.codex, .grok], "Grok once its sign-in exists")
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.codex], "a sign-in an uninstalled Grok Build left behind")
+    _ = try makeExecutable("grok-homebrew/grok", under: root)
+    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.codex, .grok])
+
+    try FileManager.default.removeItem(at: homebrew)
+    try FileManager.default.removeItem(at: root.appendingPathComponent("home/.codex/auth.json"))
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.grok], "with nothing else set up, Grok says what is wrong"
+    )
   }
 
   // The child's PATH
