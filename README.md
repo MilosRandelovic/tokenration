@@ -52,7 +52,7 @@ TokenRation checks which of the three are set up when it launches, so one you se
 
 **Where `grok` is looked for:** `~/.grok/bin`, where Grok Build's installer puts it, and `/opt/homebrew/bin` and `/usr/local/bin`, where Homebrew's `grok-build` cask links it.
 
-**After you uninstall one:** the Codex or Grok tab goes at the next launch, Codex's a few seconds in, once the search for it has ended.
+**After you uninstall one:** the Codex or Grok tab goes at the next launch, Codex's a few seconds in, once the search for it has ended, unless nothing else is set up.
 
 **While the Codex tab is shown**, a `codex` that turns up in the ChatGPT app, the VS Code extension or Homebrew, after an update or a new install, is found without a relaunch.
 
