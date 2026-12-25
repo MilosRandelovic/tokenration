@@ -26,8 +26,13 @@ enum Provider: String, CaseIterable, Sendable {
   /// check looks for Claude Code's `.claude` directory and the Grok check for Grok Build, which Homebrew may have
   /// linked in `binDirectories`, and `codex` runs Codex's check, `detectSetUp()`. The app passes its roots' home and bin directories, and a provider on `AppDependencies.codexResolver`,
   /// the resolver every fetch uses; a test passes a fixture home and its own.
-  static func detectAll(home: URL, binDirectories: [URL], codex: CodexUsageProvider) -> [Provider] {
+  static func detectAll(home: URL, binDirectories: [URL], codex: CodexUsageProvider, log: (_ message: String) -> Void) -> [Provider] {
     let grokIsSignedIn = GrokUsageProvider.isSignedIn(home: home)
+    let grok = GrokUsageProvider.installedBinary(home: home, binDirectories: binDirectories)
+    if grokIsSignedIn, grok == nil {
+      let looked = GrokUsageProvider.binaries(home: home, binDirectories: binDirectories).map(\.path).joined(separator: ", ")
+      log("[grok] detection: signed in, but no grok at \(looked)")
+    }
     let detected = allCases.filter { provider in
       switch provider {
       case .claude:
@@ -35,7 +40,7 @@ enum Provider: String, CaseIterable, Sendable {
         // deliberately don't touch until an actual fetch.
         FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude").path)
       case .codex: codex.detectSetUp()
-      case .grok: grokIsSignedIn && GrokUsageProvider.installedBinary(home: home, binDirectories: binDirectories) != nil
+      case .grok: grokIsSignedIn && grok != nil
       }
     }
     return detected.isEmpty && grokIsSignedIn ? [.grok] : detected

@@ -19,7 +19,8 @@ import UsageState
     // resolver, as the ones polling uses do, so what the shell answers reaches a fetch.
     codex = CodexUsageProvider(binaryResolver: dependencies.codexResolver)
     providers = ProvidersModel(
-      providers: Provider.detectAll(home: dependencies.roots.home, binDirectories: dependencies.roots.binDirectories, codex: codex),
+      providers: Provider.detectAll(
+        home: dependencies.roots.home, binDirectories: dependencies.roots.binDirectories, codex: codex, log: dependencies.log),
       published: dependencies.published, makeProvider: { ProvidersModel.makeProvider($0, dependencies: dependencies) },
       makeNetworkMonitor: dependencies.makeNetworkMonitor, defaults: dependencies.defaults, log: dependencies.log,
       publish: dependencies.publish)

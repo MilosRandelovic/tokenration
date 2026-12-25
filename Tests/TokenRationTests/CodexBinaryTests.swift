@@ -820,35 +820,36 @@ final class CodexBinaryTests: XCTestCase {
     let fixture = try makeMarkerShell(under: root)
     let logged = Box<[String]>([])
     let codex = CodexUsageProvider(binaryResolver: resolver(roots: roots(under: root), shell: fixture.shell, logged: logged))
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [], "nothing set up")
+    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [], "nothing set up")
     await codex.binaryResolver.detectionFinished()
     XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.marker.path), "without Codex's credentials the shell is never asked")
 
     try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.claude])
+    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.claude])
 
     try makeCredentials(under: root)
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.claude, .codex])
+    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.claude, .codex])
     await codex.binaryResolver.detectionFinished()
     XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.marker.path), "with Codex's credentials the shell is asked")
     XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
     XCTAssertTrue(logged.value.first?.contains(fixture.answer) == true, "found through the login shell: \(logged.value)")
 
     try FileManager.default.removeItem(at: claude)
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.codex])
+    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex])
 
     try FileManager.default.createDirectory(at: home.appendingPathComponent(".grok"), withIntermediateDirectories: true)
     try Data("{}".utf8).write(to: GrokSignIn.file(home: home))
     XCTAssertEqual(
-      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.codex], "a sign-in an uninstalled Grok Build left behind")
+      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex],
+      "a sign-in an uninstalled Grok Build left behind")
     _ = try makeExecutable("grok-homebrew/grok", under: root)
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.codex, .grok])
+    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex, .grok])
 
     try FileManager.default.removeItem(at: homebrew)
     try FileManager.default.removeItem(at: root.appendingPathComponent("home/.codex/auth.json"))
     XCTAssertEqual(
-      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex), [.grok], "with nothing else set up, Grok says what is wrong"
-    )
+      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.grok],
+      "with nothing else set up, Grok says what is wrong")
   }
 
   // The child's PATH

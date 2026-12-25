@@ -25,7 +25,7 @@ import UsageState
 
   /// Stand-ins in tests for each of these:
   /// - Parameters:
-  ///   - providers: What detection found: `Provider.detectAll(home:binDirectories:codex:)` in the app.
+  ///   - providers: What detection found: `Provider.detectAll(home:binDirectories:codex:log:)` in the app.
   ///   - published: The reading each model restores: `UsageStateStore.read(from:)` on `LiveDependencies.stateFile`, given through `AppDependencies.published`, in the app.
   ///   - makeProvider: Builds each provider: `makeProvider(_:dependencies:)` in the app.
   ///   - makeNetworkMonitor: Makes each model's network monitor: a new `SystemNetworkMonitor` in the app.

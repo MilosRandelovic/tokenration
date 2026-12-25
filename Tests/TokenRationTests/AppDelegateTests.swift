@@ -56,7 +56,10 @@ import XCTest
     XCTAssertEqual(app.providers.selected, .claude)
     XCTAssertNil(app.providers.model(for: .codex), "no longer polled")
     XCTAssertEqual(app.prefs.shownMetricIDs, ["claude:weekly"])
-    XCTAssertEqual(dependencies.defaults.stringArray(forKey: "shownMetricIDs"), ["claude:weekly", "codex:window"], "the saved pin is kept")
+    app.prefs.toggle("claude:session")
+    XCTAssertEqual(
+      dependencies.defaults.stringArray(forKey: "shownMetricIDs"), ["claude:weekly", "claude:session", "codex:window"],
+      "the saved pin is kept, whatever is pinned meanwhile")
 
     let codex = roots.binDirectories[0].appendingPathComponent("codex")
     try FileManager.default.createDirectory(at: codex.deletingLastPathComponent(), withIntermediateDirectories: true)

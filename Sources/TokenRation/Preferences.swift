@@ -8,6 +8,8 @@ import Observation
   private(set) var shownMetricIDs: [String]
 
   @ObservationIgnored var onChange: (@MainActor () -> Void)?
+  /// Pins of a provider hidden after launch, out of the menu bar but written back by every save.
+  @ObservationIgnored private var hiddenPins: [String] = []
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let log: @Sendable (_ message: String) -> Void
   @ObservationIgnored private static let key = "shownMetricIDs"
@@ -40,12 +42,13 @@ import Observation
     return kept.isEmpty ? [available[0].defaultMetricID] : kept
   }
 
-  /// Constrain the pins to `available` after the panel stopped showing a provider whose CLI was not found. Not
-  /// persisted: a search the login shell answered too late looks the same, and the next launch that finds the CLI
-  /// brings the pins back.
+  /// Constrain the pins to `available` after the panel stopped showing a provider whose CLI was not found. The
+  /// dropped pins stay saved, whatever is pinned meanwhile: a search the login shell answered too late looks the
+  /// same as a missing CLI, and the next launch that finds the CLI shows them again.
   func constrain(to available: [Provider]) {
     let kept = Self.sanitise(shownMetricIDs, available: available)
     guard kept != shownMetricIDs else { return }
+    hiddenPins += shownMetricIDs.filter { !kept.contains($0) }
     shownMetricIDs = kept
     onChange?()
   }
@@ -70,7 +73,7 @@ import Observation
     guard !resolved.isEmpty else { return }  // nothing valid to fall back to; keep as-is
     log("dropped pins no longer present in a snapshot: " + "\(Set(shownMetricIDs).subtracting(resolved).sorted())")
     shownMetricIDs = resolved
-    defaults.set(resolved, forKey: Self.key)
+    save()
     onChange?()
   }
 
@@ -81,7 +84,9 @@ import Observation
     var ids = shownMetricIDs
     if let index = ids.firstIndex(of: id) { if ids.count > 1 { ids.remove(at: index) } } else { ids.append(id) }
     shownMetricIDs = ids
-    defaults.set(ids, forKey: Self.key)
+    save()
     onChange?()
   }
+
+  private func save() { defaults.set(shownMetricIDs + hiddenPins, forKey: Self.key) }
 }
