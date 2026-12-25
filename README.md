@@ -8,26 +8,7 @@ Pin one metric for a single icon, or several to stack them. Each kind of limit h
 
 ## Install
 
-Requires macOS 14+ and at least one of the Claude Code, Codex or Grok Build CLIs, signed in. Each counts as set up once:
-
-- **Claude Code:** its `~/.claude` directory exists
-- **Codex:** you have signed in to it, which by default leaves its credentials in `~/.codex/auth.json`, and TokenRation can find `codex`
-- **Grok Build:** `grok login` has left its sign-in in `~/.grok/auth.json`, and TokenRation can find `grok`
-
-Whichever are set up are detected automatically when TokenRation launches, so one set up later appears after a relaunch, and the Codex or Grok tab goes at the next launch after you uninstall its CLI, Codex's a few seconds after that launch, once the search for `codex` has ended. A Codex or Grok Build that is signed in but not found still gets its panel when nothing else is set up: Codex's says the CLI is missing, while Grok's shows your usage until its token expires and only then says so. With both signed in, neither found and no Claude Code, only Codex keeps its panel.
-
-Once you have signed in to Codex, TokenRation looks for `codex` in:
-
-- the ChatGPT app in `/Applications`
-- the VS Code extension
-- Homebrew
-- a `PATH` your login profile sets, read through your login shell when that is zsh or bash; with tcsh or csh, this `PATH` is not searched at all
-
-A codex installed later is found at the next launch, one on a profile-set `PATH` only if the profile answers within the few seconds TokenRation waits. While the Codex tab is shown, one that turns up in any of the first three places, after an update or a new install, is found without a relaunch.
-
-A codex that only `.zshrc` or `.bashrc` puts on `PATH`, as nvm usually arranges, is not found unless a file your login shell reads, such as `~/.zprofile` or `~/.bash_profile`, puts its directory on `PATH` too. One installed with npm starts when its `node` sits beside it or in Homebrew's directories.
-
-Grok's numbers are your Grok allowance for the current week or month, which on a SuperGrok plan is shared by everything you use Grok for, plus any on-demand spend or prepaid credit. TokenRation uses `grok` where Grok Build's installer puts it, `~/.grok/bin/grok`, or where Homebrew's `grok-build` cask links it, `/opt/homebrew/bin` or `/usr/local/bin`.
+TokenRation needs macOS 14 or later, and is installed with Homebrew:
 
 ```sh
 brew tap MilosRandelovic/tokenration
@@ -35,7 +16,11 @@ brew trust MilosRandelovic/tokenration
 brew install tokenration
 ```
 
-On first launch, click **Always Allow** on the one-time Keychain prompt — that lets TokenRation read the access token the Claude Code CLI saved there. There's no separate sign-in.
+It reads the usage of the coding CLIs you already have, so you also need at least one of Claude Code, Codex or Grok Build installed and signed in. There is no separate sign-in for TokenRation.
+
+Open TokenRation, and it shows whichever of the three it finds. If you use Claude Code, click **Always Allow** on the one-time Keychain prompt, which lets TokenRation read the access token Claude Code saved there.
+
+If one of them is missing from the panel, see [How the CLIs are found](#how-the-clis-are-found).
 
 ## Agent access (MCP)
 
@@ -50,6 +35,24 @@ grok mcp add tokenration tokenration-mcp          # Grok Build
 One tool, **`get_usage`** — takes no arguments and returns every limit, kept separate per provider (`claude`, `codex` and `grok` each with their own status, metrics and reset times), plus how old the reading is. Poll it as often as you like: it reads a local file, so calling it costs nothing upstream.
 
 It **only reads** the app's published reading (`~/Library/Application Support/TokenRation/usage.json`) and never calls a usage API itself — MCP servers are spawned per session, so a fetching server would multiply request load across every concurrent agent. Results carry `ageSeconds` and `stale` so a caller can judge freshness; if the app isn't running, the data is simply old.
+
+## How the CLIs are found
+
+TokenRation looks for each CLI when it launches, so relaunch it after you install or sign in to one.
+
+| CLI | Shown when |
+| --- | --- |
+| Claude Code | `~/.claude` exists |
+| Codex | you have signed in, which by default leaves `~/.codex/auth.json`, and `codex` is found |
+| Grok Build | `grok login` has left `~/.grok/auth.json`, and `grok` is found |
+
+**Where `codex` is looked for:** the ChatGPT app in `/Applications`, the VS Code extension, Homebrew, and then the `PATH` your login profile sets. That `PATH` is read through your login shell, zsh or bash but not tcsh or csh, and only if the profile answers within a few seconds. If only `.zshrc` or `.bashrc` puts `codex` on your `PATH`, as nvm usually arranges, add its directory in `~/.zprofile` or `~/.bash_profile` too. A `codex` installed with npm also needs its `node` beside it or in Homebrew's directories.
+
+**Where `grok` is looked for:** `~/.grok/bin`, where Grok Build's installer puts it, and `/opt/homebrew/bin` and `/usr/local/bin`, where Homebrew's `grok-build` cask links it.
+
+**After you uninstall one:** the Codex or Grok tab goes at the next launch, Codex's a few seconds in, once the search for it has ended. If nothing else is set up, the panel stays: Codex's says the CLI is missing, and Grok's shows your usage until its token expires and only then says so. With both signed in, neither found and no Claude Code, only Codex keeps its panel.
+
+**While the Codex tab is shown**, a `codex` that turns up in the ChatGPT app, the VS Code extension or Homebrew, after an update or a new install, is found without a relaunch.
 
 ## Build from source
 
@@ -72,7 +75,7 @@ Launch the built app with `open TokenRation.app`, or copy it to `/Applications` 
 
 - **Claude data:** `GET https://api.anthropic.com/api/oauth/usage` — the same endpoint Claude Code's `/usage` uses. Polled every ~5 minutes, paused while the Mac sleeps or is offline, with exponential backoff and a long hold-off after a rate limit (all persisted, so restarts and wakes can't bypass it).
 - **Codex data:** JSON-RPC `account/rateLimits/read` against a local `codex app-server` subprocess. The ChatGPT HTTP backend rejects non-client callers (403 bot protection), and going through the local CLI means no credential handling of our own and no model quota consumed.
-- **Grok data:** the billing summary behind Grok Build's `/usage` screen, asked over HTTP with Grok Build's token while it is current. Grok's token lasts six hours, and Grok renews it whenever it runs; once it has expired, TokenRation starts `grok agent` with its update check off and asks it instead, which renews the token, so the next requests go over HTTP again.
+- **Grok data:** the billing summary behind Grok Build's `/usage` screen, asked over HTTP with Grok Build's token while it is current. Grok's token lasts six hours, and Grok renews it whenever it runs; once it has expired, TokenRation starts `grok agent` with its update check off and asks it instead, which renews the token, so the next requests go over HTTP again. The numbers are your Grok allowance for the current week or month, which on a SuperGrok plan is shared by everything you use Grok for, plus any on-demand spend or prepaid credit.
 - **Auth:** the Claude Code CLI stores an OAuth access token in your login Keychain (`Claude Code-credentials`); TokenRation reads that token via `/usr/bin/security` to authenticate the Claude request. Codex needs nothing — its own CLI is already signed in. Grok's token is read from `~/.grok/auth.json`. Credentials are **never written or refreshed** by TokenRation; the CLIs stay the only things that manage them.
 - **Independence:** each provider polls on its own schedule with its own persisted backoff, so one being throttled or signed out never stalls the others.
 - **Diagnostics:** every attempt and its outcome is logged to `~/Library/Logs/TokenRation.log` (rotated at 512 KB) for troubleshooting.
