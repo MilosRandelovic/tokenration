@@ -4,7 +4,7 @@
 
 - A new version is announced once Homebrew can install it, rather than as soon as it is released, and the notice asks you to run `brew update` before `brew upgrade tokenration`, so the upgrade finds it. The panel's link opens that version's release.
 - The About panel names Grok alongside Claude and Codex.
-- The Codex and Grok tabs no longer stay after you uninstall the app's CLI: the tab goes at the next launch. Each needs a CLI TokenRation can find as well as a sign-in, unless it is the only one set up. A CLI installed later shows its tab after a relaunch.
+- The Codex and Grok tabs no longer stay after you uninstall the app's CLI: the tab goes shortly after the next launch. Each needs a CLI TokenRation can find as well as a sign-in, unless nothing else is set up. A CLI installed later shows its tab after a relaunch.
 
 ## [1.2.1]
 

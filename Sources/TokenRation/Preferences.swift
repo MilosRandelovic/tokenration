@@ -15,8 +15,8 @@ import Observation
   @ObservationIgnored private static let key = "shownMetricIDs"
 
   /// - Parameters:
-  ///   - available: the providers the panel shows: those set up on this Mac, or Claude alone when
-  ///     neither is. Pins are constrained to these, so a Codex-only machine never ends up with an
+  ///   - available: the providers the panel shows (`ProvidersModel.available`).
+  ///     Pins are constrained to these, so a Codex-only machine never ends up with an
   ///     unpinnable Claude placeholder in the menu bar (there'd be no Claude tab to unpin it from).
   ///     Falling back to Claude when the list is empty is a defence: `ProvidersModel.resolve` never hands over none.
   ///   - defaults: storage for the pin list; injectable for tests.
@@ -31,7 +31,7 @@ import Observation
     if shownMetricIDs != stored { defaults.set(shownMetricIDs, forKey: Self.key) }
   }
 
-  /// Drop pins belonging to providers that aren't set up, and guarantee at least one pin.
+  /// Drop pins belonging to providers the panel does not show, and guarantee at least one pin.
   /// Pins are filtered by *provider*, not by which metrics currently have data — metrics only
   /// appear after a fetch, so filtering on those would wrongly discard valid pins at launch.
   private static func sanitise(_ ids: [String], available: [Provider]) -> [String] {

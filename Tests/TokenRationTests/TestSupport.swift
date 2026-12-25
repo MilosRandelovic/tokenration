@@ -33,6 +33,8 @@ final class Box<T: Sendable>: Sendable {
     get { stored.withLock { $0 } }
     set { stored.withLock { $0 = newValue } }
   }
+  /// Appends under one lock, so concurrent appends cannot lose one as `value.append` can.
+  func append<Element: Sendable>(_ element: Element) where T == [Element] { stored.withLock { $0.append(element) } }
 }
 
 /// Mutable flag usable from a `@Sendable` closure.

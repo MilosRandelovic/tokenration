@@ -58,7 +58,7 @@ import XCTest
     XCTAssertEqual(slow.providers.available, [.claude, .codex], "the check waits for the login shell's answer")
 
     let logged = Box<[String]>([])
-    let dependencies = makeDependencies(roots: roots, log: { logged.value.append($0) })
+    let dependencies = makeDependencies(roots: roots, log: { logged.append($0) })
     dependencies.defaults.set(["claude:weekly", "codex:window"], forKey: "shownMetricIDs")
     let app = AppDelegate(dependencies: dependencies)
     app.providers.selected = .codex

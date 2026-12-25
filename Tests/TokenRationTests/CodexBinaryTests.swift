@@ -853,7 +853,7 @@ final class CodexBinaryTests: XCTestCase {
     try FileManager.default.removeItem(at: root.appendingPathComponent("home/.codex/auth.json"))
     XCTAssertEqual(
       Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.grok],
-      "with nothing else set up, Grok says what is wrong")
+      "with nothing else set up, a sign-in alone shows Grok")
   }
 
   // The child's PATH

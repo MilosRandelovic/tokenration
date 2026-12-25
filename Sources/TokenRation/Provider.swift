@@ -15,7 +15,7 @@ enum Provider: String, CaseIterable, Sendable {
     }
   }
 
-  /// The launch's one detection: the providers set up on this Mac, in a stable order. Grok needs its sign-in and a
+  /// The launch's one detection: the providers to show at launch, in a stable order. Grok needs its sign-in and a
   /// `grok` to run, except that a sign-in alone counts when nothing else is set up: rather than fall back to Claude, the
   /// panel then shows Grok's usage while its token is current and names the missing CLI only once the token has expired.
   /// Codex counts whenever its credentials exist; the app hides it later if the search finds no codex (see
