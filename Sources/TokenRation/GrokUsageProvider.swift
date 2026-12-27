@@ -232,9 +232,9 @@ struct GrokUsageProvider: UsageProviding {
   /// exchange to a process of its own rather than one shared with a running Grok.
   static let billingRequest = RPCRequest(
     label: "grok", arguments: ["agent", "--no-leader", "stdio"], environment: ["GROK_DISABLE_AUTOUPDATER": "1"],
-    initialize:
+    question: .initialize(
       #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"TokenRation","version":"1"}}}"#,
-    query: #"{"jsonrpc":"2.0","id":2,"method":"_x.ai/billing","params":{}}"#, queryAfterInitialize: true, unavailable: .grokUnavailable,
+      query: #"{"jsonrpc":"2.0","id":2,"method":"_x.ai/billing","params":{}}"#, awaitsReply: true), unavailable: .grokUnavailable,
     rejection: rejection(_:))
 
   /// What Grok Build's refusal of `x.ai/billing` means. It asks for a sign-in, with ACP's auth-required code, when it

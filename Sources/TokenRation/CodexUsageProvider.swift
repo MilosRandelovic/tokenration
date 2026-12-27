@@ -56,7 +56,7 @@ struct CodexUsageProvider: UsageProviding {
   /// of TokenRation's own. Started by launchd, TokenRation has only the system directories, so a codex
   /// that is a launcher for an interpreter would never start: npm installs codex as `#!/usr/bin/env node`,
   /// and Homebrew's node, nvm and a custom npm prefix beside Homebrew's node each keep `node` in one of
-  /// these directories.
+  /// these directories. `ClaudeUsageProvider` runs `claude` with it too, for the same reason.
   static func searchPath(for binary: String, binDirectories: [URL], inherited: String?) -> String {
     var seen = Set<String>()
     let directories =
@@ -81,9 +81,9 @@ struct CodexUsageProvider: UsageProviding {
   /// reply to either is a response that cannot be read rather than a sign-in problem.
   private static let rateLimitsRequest = RPCRequest(
     label: "codex", arguments: ["app-server"], environment: [:],
-    initialize:
+    question: .initialize(
       #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"TokenRation","title":"TokenRation","version":"1"}}}"#,
-    query: #"{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read","params":{}}"#, queryAfterInitialize: false,
+      query: #"{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read","params":{}}"#, awaitsReply: false),
     unavailable: .codexUnavailable, rejection: { _ in .badResponse })
 
   // MARK: - Wire format

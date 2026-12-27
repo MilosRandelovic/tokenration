@@ -1,27 +1,47 @@
 import Foundation
 
-/// What one exchange with a provider's CLI sends and expects: the CLI is spawned, sent an `initialize` request
-/// (id 1) and a query (id 2) as newline-delimited JSON-RPC, and the exchange resumes on the reply to the query.
+/// What one exchange with a provider's CLI sends and expects: the CLI is spawned and asked its `question`, and the
+/// exchange resumes on the reply to it. What is sent goes as newline-delimited JSON.
 struct RPCRequest: Sendable {
+  /// How a CLI is asked.
+  enum Question: Sendable {
+    /// An `initialize` request, id 1, and the query, id 2. The query waits for the reply to `initialize` when it
+    /// `awaitsReply`: a CLI that sets up its sign-in while it initializes would otherwise answer a query sent with it
+    /// from credentials it has not yet renewed.
+    case initialize(String, query: String, awaitsReply: Bool)
+    /// The query, id 2, on its own.
+    case query(String)
+    /// Its arguments alone: it is sent nothing, and all it prints until it ends is the reply.
+    case arguments
+
+    /// The query that waits for the reply to `initialize`; nil when none does.
+    var queryAfterInitialize: String? { if case .initialize(_, let query, true) = self { query } else { nil } }
+
+    var repliesWithWholeOutput: Bool { if case .arguments = self { true } else { false } }
+  }
+
   /// Names the CLI in log lines, as `[label]`.
   let label: String
   let arguments: [String]
   /// Variables set in the child's environment on top of TokenRation's own.
   let environment: [String: String]
-  /// The `initialize` request, id 1.
-  let initialize: String
-  /// The query, id 2.
-  let query: String
-  /// Whether the query waits for the reply to `initialize`. A CLI that sets up its sign-in while it initializes
-  /// would otherwise answer a query sent with it from credentials it has not yet renewed.
-  let queryAfterInitialize: Bool
+  /// Prefixes of the variables of TokenRation's own environment the child does not get.
+  var withheldVariables: [String] = []
+  /// Where the child runs; nil leaves it where TokenRation does.
+  var directory: URL? = nil
+  let question: Question
+  /// How long the CLI is given to end by itself once its input closes, before it is sent SIGTERM. A CLI that renews its
+  /// own login while it answers needs some: ended between the renewal and saving it, it could lose the sign-in.
+  var exitGrace: TimeInterval = 0
   /// What a CLI that cannot be started reports.
   let unavailable: UsageError
-  /// What an error reply to either request reports.
+  /// What a CLI that ends before it answers reports.
+  var unanswered = UsageError.badResponse
+  /// What an error reply that ends the exchange reports.
   let rejection: @Sendable (_ error: RPCError) -> UsageError
 }
 
-/// The `error` member of a JSON-RPC reply.
+/// The `error` of a reply.
 struct RPCError: Decodable, Sendable {
   let code: Int?
   let message: String?
@@ -32,6 +52,13 @@ struct RPCError: Decodable, Sendable {
     case code
     case message
     case data
+  }
+
+  /// An error given as words alone, as Claude Code gives it.
+  init(message: String) {
+    code = nil
+    self.message = message
+    data = nil
   }
 
   init(from decoder: Decoder) throws {
@@ -45,14 +72,14 @@ struct RPCError: Decodable, Sendable {
   var summary: String { [message, data].compactMap { $0 }.joined(separator: ": ") }
 }
 
-/// Runs one exchange with a CLI over stdio: spawn, initialize, query, resume.
+/// Runs one exchange with a CLI over stdio: spawn, ask its `RPCRequest.Question`, resume.
 ///
 /// Reads are driven by `readabilityHandler` rather than `FileHandle.availableData` in a loop.
 /// `availableData` blocks until data or EOF, so a hung child that never writes anything would
 /// park the reader forever: the deadline is never re-checked, the continuation never resumes,
 /// the child is never reaped, and the provider stays stuck "refreshing".
-/// Here a watchdog fires independently of any output, and every exit path terminates and reaps
-/// the child exactly once.
+/// Here a watchdog fires independently of any output, and every exit path reaps the child exactly
+/// once, terminating it unless it ends by itself within its `RPCRequest.exitGrace`.
 ///
 /// `@unchecked Sendable` because its callbacks run on Foundation's queues: `continuation`, `buffer`, `isFinished`
 /// and `querySent` are read and written only under `lock`, and `finish` resumes the continuation at most once.
@@ -83,13 +110,16 @@ final class RPCExchange<Answer: Decodable & Sendable>: @unchecked Sendable {
     self.beforeLaunch = beforeLaunch
     _ = RPCPipes.ignoreBrokenPipes
     process.executableURL = URL(fileURLWithPath: binary)
-    if searchPath != nil || !request.environment.isEmpty {
-      var environment = ProcessInfo.processInfo.environment
+    if searchPath != nil || !request.environment.isEmpty || !request.withheldVariables.isEmpty {
+      var environment = ProcessInfo.processInfo.environment.filter { variable in
+        !request.withheldVariables.contains { variable.key.hasPrefix($0) }
+      }
       if let searchPath { environment["PATH"] = searchPath }
       environment.merge(request.environment) { _, set in set }
       process.environment = environment
     }
     process.arguments = request.arguments
+    if let directory = request.directory { process.currentDirectoryURL = directory }
     process.standardInput = input
     process.standardOutput = output
     process.standardError = errors
@@ -114,7 +144,10 @@ final class RPCExchange<Answer: Decodable & Sendable>: @unchecked Sendable {
     self.continuation = continuation
     lock.unlock()
 
-    process.terminationHandler = { [weak self] _ in self?.finish(.failure(UsageError.badResponse), childEnded: true) }
+    // A CLI whose whole output is the reply is over at the end of that output, which can arrive after its exit.
+    if !request.question.repliesWithWholeOutput {
+      process.terminationHandler = { [weak self, request] _ in self?.finish(.failure(request.unanswered), childEnded: true) }
+    }
 
     beforeLaunch?()
     do { try process.run() } catch {
@@ -147,13 +180,17 @@ final class RPCExchange<Answer: Decodable & Sendable>: @unchecked Sendable {
     // reaches only `finish`, whose `isFinished` guard ignores the second, and no test holds
     // that.
     output.fileHandleForReading.readabilityHandler = RPCPipes.reader(
-      onChunk: { [weak self] in self?.consume($0) },
-      onEnd: { [weak self] in self?.finish(.failure(UsageError.badResponse), childEnded: true) })
+      onChunk: { [weak self] in self?.consume($0) }, onEnd: { [weak self] in self?.outputEnded() })
     // Drain stderr so a chatty child can't fill the pipe buffer and deadlock.
     errors.fileHandleForReading.readabilityHandler = RPCPipes.reader(onChunk: { _ in }, onEnd: {})
 
-    send(request.initialize)
-    if !request.queryAfterInitialize { sendQuery() }
+    switch request.question {
+    case .initialize(let initialize, let query, let awaitsReply):
+      send(initialize)
+      if !awaitsReply { sendOnce(query) }
+    case .query(let query): sendOnce(query)
+    case .arguments: break
+    }
 
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { [weak self] in
       self?.finish(.failure(UsageError.badResponse))
@@ -166,12 +203,25 @@ final class RPCExchange<Answer: Decodable & Sendable>: @unchecked Sendable {
   }
 
   /// Sends the query once, whichever reply or path asks first.
-  private func sendQuery() {
+  private func sendOnce(_ query: String) {
     lock.lock()
     let first = !querySent
     querySent = true
     lock.unlock()
-    if first { send(request.query) }
+    if first { send(query) }
+  }
+
+  /// The child's output has ended. That is the reply's end when the whole output is the reply, and otherwise a child
+  /// that never answered.
+  private func outputEnded() {
+    lock.lock()
+    let written = buffer
+    lock.unlock()
+    if request.question.repliesWithWholeOutput, let answer = try? JSONDecoder().decode(Answer.self, from: written) {
+      finish(.success(answer))
+    } else {
+      finish(.failure(request.unanswered), childEnded: true)
+    }
   }
 
   /// Accumulate newline-delimited JSON and resume on the id=2 reply. The child may also emit
@@ -179,6 +229,10 @@ final class RPCExchange<Answer: Decodable & Sendable>: @unchecked Sendable {
   private func consume(_ chunk: Data) {
     lock.lock()
     buffer.append(chunk)
+    guard !request.question.repliesWithWholeOutput else {
+      lock.unlock()
+      return
+    }
     var lines: [Data] = []
     while let newline = buffer.firstIndex(of: 0x0A) {
       lines.append(Data(buffer[buffer.startIndex..<newline]))
@@ -190,14 +244,14 @@ final class RPCExchange<Answer: Decodable & Sendable>: @unchecked Sendable {
       guard let reply = try? JSONDecoder().decode(Reply.self, from: line) else { continue }
       // An error reply to `initialize` ends the exchange only when the query waits on it; otherwise the query
       // was sent regardless, and its own reply decides.
-      if let error = reply.error, reply.id == 2 || (reply.id == 1 && request.queryAfterInitialize) {
+      if let error = reply.error, reply.id == 2 || (reply.id == 1 && request.question.queryAfterInitialize != nil) {
         log("[\(request.label)] request \(reply.id ?? 0) refused: \(error.summary)")
         finish(.failure(request.rejection(error)))
         return
       }
-      if reply.id == 1, request.queryAfterInitialize { sendQuery() }
+      if reply.id == 1, let query = request.question.queryAfterInitialize { sendOnce(query) }
       guard reply.id == 2 else { continue }
-      if let answer = try? JSONDecoder().decode(Answered.self, from: line).result {
+      if let answer = try? JSONDecoder().decode(Answered.self, from: line).answer {
         finish(.success(answer))
       } else {
         finish(.failure(UsageError.badResponse))
@@ -228,8 +282,8 @@ final class RPCExchange<Answer: Decodable & Sendable>: @unchecked Sendable {
     pending?.resume(with: result)
   }
 
-  /// Terminate the child if it ever started, and reap it off the caller's thread so a slow
-  /// exit can't stall the continuation. Safe to call more than once.
+  /// Terminate the child if it ever started, once `RPCRequest.exitGrace` has passed without it ending by itself, and
+  /// reap it off the caller's thread so a slow exit can't stall the continuation. Safe to call more than once.
   ///
   /// With `reportingExit`, a child that ended on its own before answering has its exit logged. Without that
   /// line the log would say only that the response could not be read, for a launcher whose interpreter is
@@ -248,8 +302,13 @@ final class RPCExchange<Answer: Decodable & Sendable>: @unchecked Sendable {
       if reportingExit, process.processIdentifier != 0 { report(process) }
       return
     }
-    process.terminate()
-    DispatchQueue.global(qos: .utility).async { [process] in
+    let reaper = DispatchQueue.global(qos: .utility)
+    if request.exitGrace > 0 {
+      reaper.asyncAfter(deadline: .now() + request.exitGrace) { [process] in if process.isRunning { process.terminate() } }
+    } else {
+      process.terminate()
+    }
+    reaper.async { [process] in
       process.waitUntilExit()
       // Its end-of-file can arrive before its exit is noticed, so a child reaped here may have died on its own,
       // by an exit or a signal of its own; only the SIGTERM just sent is TokenRation's.
@@ -257,13 +316,49 @@ final class RPCExchange<Answer: Decodable & Sendable>: @unchecked Sendable {
     }
   }
 
-  /// A reply's id and error, read before its result so a result of another shape doesn't hide either.
+  /// A reply's id and error, read before its answer so an answer of another shape doesn't hide either. The CLIs here
+  /// reply in two shapes: JSON-RPC's `{"id":2,"result":…}`, and Claude Code's
+  /// `{"type":"control_response","response":{"request_id":"2","response":…}}`, whose error is words alone.
   private struct Reply: Decodable {
     let id: Int?
     let error: RPCError?
+
+    private struct Control: Decodable {
+      let requestID: String
+      let error: String?
+
+      enum CodingKeys: String, CodingKey {
+        case requestID = "request_id"
+        case error
+      }
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case id
+      case error
+      case response
+    }
+
+    init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      if let control = try? container.decode(Control.self, forKey: .response) {
+        id = Int(control.requestID)
+        error = control.error.map(RPCError.init(message:))
+      } else {
+        id = try container.decodeIfPresent(Int.self, forKey: .id)
+        error = try container.decodeIfPresent(RPCError.self, forKey: .error)
+      }
+    }
   }
 
-  private struct Answered: Decodable { let result: Answer? }
+  private struct Answered: Decodable {
+    let result: Answer?
+    let response: Control?
+
+    struct Control: Decodable { let response: Answer? }
+
+    var answer: Answer? { result ?? response?.response }
+  }
 }
 
 /// What every exchange shares regardless of the answer it decodes.
