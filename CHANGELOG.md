@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.0]
+
+- Claude usage no longer stops when Claude Code's eight-hour login runs out: TokenRation now asks Claude Code itself, which renews the login when it needs to. If you only use the Claude app, the copy of Claude Code it keeps for its Code tab is enough, once you have used that tab. The app's own sign-in is a separate one, so you sign in once more.
+- When Claude is not signed in, the panel has a **Sign in…** button that opens Claude Code's own sign-in in Terminal. The sign-in lasts about a month, and with Claude Code 2.1.318 or later the panel offers a new one a few days before it ends.
+- TokenRation no longer reads Claude Code's access token, so it needs no access to your Keychain.
+- Claude no longer shows "Rate limited". If you are signed in but Claude Code cannot give your current usage, such as when it cannot reach Anthropic, the tab reads "Claude Code couldn't get your usage", `get_usage` reports an error, and TokenRation tries again after about two minutes, then at growing intervals of up to 30.
+- The Claude tab needs a Claude Code that TokenRation can find, as the Codex and Grok tabs need theirs. Without one, the tab goes shortly after launch, unless nothing else is set up.
+
 ## [1.2.2]
 
 - A new version is announced once Homebrew can install it, rather than as soon as it is released, and the notice asks you to run `brew update` before `brew upgrade tokenration`, so the upgrade finds it. The panel's link opens that version's release.

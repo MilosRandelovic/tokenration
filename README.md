@@ -16,11 +16,13 @@ brew trust MilosRandelovic/tokenration
 brew install tokenration
 ```
 
-It reads the usage of the coding CLIs you already have, so you also need at least one of Claude Code, Codex or Grok Build installed and signed in. There is no separate sign-in for TokenRation.
+It reads the usage of the coding CLIs you already have, so you also need at least one of Claude Code, Codex or Grok Build. The Claude app counts as Claude Code, since it keeps a copy for its Code tab. If that app is all you use, use its Code tab once before you open TokenRation: the Claude tab needs that copy and `~/.claude`, and using the Code tab leaves both. TokenRation has no sign-in of its own.
 
-Open TokenRation, and it shows whichever of the three it finds. If you use Claude Code, click **Always Allow** on the one-time Keychain prompt, which lets TokenRation read the access token Claude Code saved there.
+Open TokenRation, and it shows whichever of the three it finds. If the Claude tab says you are not signed in, click **Sign in…**: Terminal opens, and Claude Code signs you in through your browser. The Claude app's own sign-in is a different one, so you do this once even if you only use the app. It lasts about a month, and TokenRation offers a new one a few days before it ends.
 
-If one of them is missing from the panel, or its panel says the CLI is missing, see [How the CLIs are found](#how-the-clis-are-found).
+Keep Claude Code at 2.1.318 or later. Older versions do not say when the sign-in ends, so TokenRation can neither offer a new one in time nor tell that it has ended, and before 2.1.317 Claude Code could sign you out while renewing the eight-hour login it works with. If your Claude usage stays unavailable and no button appears, sign in again yourself by running `claude auth login` in Terminal. If the Claude app is all you have, [install Claude Code](https://code.claude.com/docs/en/setup) first, since the app's copy cannot be run by that name. Every copy of Claude Code uses the same sign-in.
+
+If one of the three is missing from the panel, or its tab says the CLI is missing, see [How the CLIs are found](#how-the-clis-are-found).
 
 ## Agent access (MCP)
 
@@ -42,19 +44,21 @@ TokenRation checks which of the three are set up when it launches, so one you se
 
 | CLI | Counts as set up when |
 | --- | --- |
-| Claude Code | `~/.claude` exists |
+| Claude Code | `~/.claude` exists, which using Claude Code or the Claude app's Code tab leaves, and `claude` is found |
 | Codex | you have signed in, which by default leaves `~/.codex/auth.json`, and `codex` is found |
 | Grok Build | `grok login` has left `~/.grok/auth.json`, and `grok` is found |
 
-**Signed in but not found:** the Codex or Grok tab is hidden, unless nothing else is set up. Then Codex's panel says the CLI is missing, and Grok's shows your usage until its token expires and only then says so. With both signed in, neither found and no Claude Code, only Codex keeps its panel.
+**Set up but not found:** the tab is hidden, unless nothing else is set up. Then Claude's and Codex's panels say the CLI is missing, and Grok's shows your usage until its token expires and only then says so. With none of them found, only one keeps its panel: Codex if you have signed in to it, else Claude, unless Grok is the only one set up.
+
+**Where `claude` is looked for:** `~/.local/bin`, where Anthropic's installer puts it, `/opt/homebrew/bin` and `/usr/local/bin`, where Homebrew and npm link it, the versions of Node.js nvm keeps, the Claude app's copy in `~/Library/Application Support/Claude/claude-code`, the VS Code extension, and `~/.claude/local`, where older versions of Claude Code installed themselves. They are tried in that order, and one is passed over only when it will not start, quits without answering or does not know how to report usage, so an old one does not get in the way of a newer copy in another of these places. If none of these has it, the `PATH` your login profile sets is searched too, as for `codex` below.
 
 **Where `codex` is looked for:** the ChatGPT app in `/Applications`, the VS Code extension, Homebrew, and then the `PATH` your login profile sets. That `PATH` is read through your login shell, zsh or bash but not tcsh or csh, and only if the profile answers within a few seconds. If only `.zshrc` or `.bashrc` puts `codex` on your `PATH`, as nvm usually arranges, add its directory in a file your login shell reads too, such as `~/.zprofile` or `~/.bash_profile`. A `codex` installed with npm also needs its `node` beside it or in Homebrew's directories.
 
 **Where `grok` is looked for:** `~/.grok/bin`, where Grok Build's installer puts it, and `/opt/homebrew/bin` and `/usr/local/bin`, where Homebrew's `grok-build` cask links it.
 
-**After you uninstall one:** the Codex or Grok tab goes at the next launch, Codex's a few seconds in, once the search for it has ended, unless nothing else is set up.
+**After you uninstall one:** its tab goes at the next launch, Claude's and Codex's a few seconds in, once the search for the CLI has ended, unless nothing else is set up.
 
-**While the Codex tab is shown**, a `codex` that turns up in the ChatGPT app, the VS Code extension or Homebrew, after an update or a new install, is found without a relaunch.
+**While the Codex tab is shown**, a `codex` that turns up in the ChatGPT app, the VS Code extension or Homebrew, after an update or a new install, is found without a relaunch. So is a `claude` that turns up in one of the folders it is looked for in while the Claude tab is shown.
 
 ## Build from source
 
@@ -75,10 +79,11 @@ Launch the built app with `open TokenRation.app`, or copy it to `/Applications` 
 
 ## How it works
 
-- **Claude data:** `GET https://api.anthropic.com/api/oauth/usage` — the same endpoint Claude Code's `/usage` uses. Polled every ~5 minutes, paused while the Mac sleeps or is offline, with exponential backoff and a long hold-off after a rate limit (all persisted, so restarts and wakes can't bypass it).
+- **Polling:** each provider is asked every ~5 minutes, paused while the Mac sleeps or is offline, with exponential backoff after a failure and, for Grok, a long hold-off after a rate limit (all persisted, so restarts and wakes can't bypass it).
+- **Claude data:** what Claude Code's `/usage` screen shows, asked of Claude Code itself: TokenRation starts `claude` in the background for about a second, with none of your settings, hooks, plugins or MCP servers, and asks it over the JSON stream it offers to programs. No model is called and no quota is used. The request is one Anthropic does not document, so a future Claude Code could drop it; the panel then says that this Claude Code can't report usage.
 - **Codex data:** JSON-RPC `account/rateLimits/read` against a local `codex app-server` subprocess. The ChatGPT HTTP backend rejects non-client callers (403 bot protection), and going through the local CLI means no credential handling of our own and no model quota consumed.
 - **Grok data:** the billing summary behind Grok Build's `/usage` screen, asked over HTTP with Grok Build's token while it is current. Grok's token lasts six hours, and Grok renews it whenever it runs; once it has expired, TokenRation starts `grok agent` with its update check off and asks it instead, which renews the token, so the next requests go over HTTP again. The numbers are your Grok allowance for the current week or month, which on a SuperGrok plan is shared by everything you use Grok for, plus any on-demand spend or prepaid credit.
-- **Auth:** the Claude Code CLI stores an OAuth access token in your login Keychain (`Claude Code-credentials`); TokenRation reads that token via `/usr/bin/security` to authenticate the Claude request. Codex needs nothing — its own CLI is already signed in. Grok's token is read from `~/.grok/auth.json`. Credentials are **never written or refreshed** by TokenRation; the CLIs stay the only things that manage them.
+- **Auth:** TokenRation never sees your Claude or Codex login: their own CLIs hold it, use it and renew it. A Claude login lasts eight hours at a time, and Claude Code renews it when TokenRation asks after that, until the sign-in itself ends after about a month. **Sign in…** only opens Terminal with Claude Code's own `claude auth login`. Grok's token is read from `~/.grok/auth.json`. Credentials are **never written or refreshed** by TokenRation; the CLIs stay the only things that manage them.
 - **Independence:** each provider polls on its own schedule with its own persisted backoff, so one being throttled or signed out never stalls the others.
 - **Diagnostics:** every attempt and its outcome is logged to `~/Library/Logs/TokenRation.log` (rotated at 512 KB) for troubleshooting.
 
@@ -93,13 +98,14 @@ Sources/TokenRation/
 ├── Provider.swift                   the providers: detection, and each kind of metric's icon
 ├── ProvidersModel.swift             one UsageModel per provider shown; tab selection
 ├── UsageModel.swift                 polling loop + state (per-provider, persisted backoff)
-├── ClaudeUsageProvider.swift        /api/oauth/usage → DisplayMetrics
+├── ClaudeCode.swift                 finds claude, what it is asked, and its sign-in
+├── ClaudeUsageProvider.swift        claude's usage answer → DisplayMetrics
 ├── CodexUsageProvider.swift         codex app-server JSON-RPC → DisplayMetrics
-├── CodexBinary.swift                locates the codex executable
+├── CodexBinary.swift                locates codex, with the parts the search for claude shares
+├── LaunchSearch.swift               a CLI search started at launch, which fetches wait for
 ├── GrokUsageProvider.swift          Grok billing over HTTP, or through grok agent → DisplayMetrics
-├── RPCExchange.swift                one JSON-RPC exchange with a CLI over stdio
+├── RPCExchange.swift                one exchange with a CLI over stdio
 ├── UsageProviding.swift             the provider protocol and UsageError
-├── KeychainToken.swift              reads the Claude token via /usr/bin/security
 ├── LogFile.swift                    the diagnostics log's file and rotation rules
 ├── Preferences.swift                which metrics are pinned
 ├── MenuBarLayout.swift              the menu bar's naming and placement rules
