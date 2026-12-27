@@ -4,7 +4,8 @@ import os
 /// Locates the `codex` executable. It ships inside the ChatGPT app and the VS Code extension rather
 /// than being installed on `PATH`, so a search checks the known locations first. Launch detection alone
 /// then asks the user's login shell, which finds codex on a `PATH` the shell's profile sets; a fetch
-/// never asks it.
+/// never asks it. `Roots`, the login-shell lookup and `isLaunchable(_:)` serve the search for `claude`,
+/// `ClaudeCode.Resolver`, too.
 package enum CodexBinary {
   /// How long launch detection's search waits for the login shell before terminating it. The search runs in
   /// the background and the first fetch waits for it, so a profile that blocks delays that first reading by at
@@ -16,31 +17,33 @@ package enum CodexBinary {
   /// how long what it started is given once the shell has gone.
   static let loginShellTerminationGrace: TimeInterval = 1
 
-  /// What precedes the path in the login shell's answer, so a profile that prints on its own, a
+  /// What precedes the path of the CLI named `name` in the login shell's answer, so a profile that prints on its own, a
   /// greeting or a status line, cannot be mistaken for it.
-  static let loginShellAnswerPrefix = "__codex="
+  static func loginShellAnswerPrefix(for name: String) -> String { "__\(name)=" }
 
   /// The user's own login shell: `SHELL` from the environment TokenRation starts with, which macOS sets
   /// from the account, or zsh, macOS's default, when that is missing.
   package static func userLoginShell(environment: [String: String]) -> URL { URL(fileURLWithPath: environment["SHELL"] ?? "/bin/zsh") }
 
-  /// What the login shell runs. The answer starts a line of its own, so output a profile leaves without
+  /// What the login shell runs to find the CLI named `name`. The answer starts a line of its own, so output a profile leaves without
   /// a trailing newline cannot run into it, and ends its line, so nothing the shell prints as it exits, an
-  /// `EXIT` trap or a `zshexit` hook, can land on it. A codex that is not found leaves the bare prefix, and
+  /// `EXIT` trap or a `zshexit` hook, can land on it. A CLI that is not found leaves the bare prefix, and
   /// the closing `printf` exits 0, so the miss is logged as not found. It needs only `printf`, `command -v`
   /// and `;`, with no command substitution, so it asks little more of the login shell than a bare
-  /// `command -v codex` would; `command -v` prints the path itself, so a path with a space comes back whole.
-  static let loginShellCommand = #"printf '\n\#(loginShellAnswerPrefix)'; command -v codex; printf '\n'"#
+  /// `command -v` would; `command -v` prints the path itself, so a path with a space comes back whole.
+  static func loginShellCommand(for name: String) -> String {
+    #"printf '\n\#(loginShellAnswerPrefix(for: name))'; command -v \#(name); printf '\n'"#
+  }
 
-  /// Where a search looks: `standard(home:)` on the user's home in the app, a fixture directory in tests. `home` is
-  /// also where detection looks for Codex's `.codex/auth.json`, so one fixture root covers both. No field has a
-  /// default and none can be changed, so a test names every location it searches.
+  /// Where a search for a CLI looks: `standard(home:)` on the user's home in the app, a fixture directory in tests. `home`
+  /// is also where detection looks for Codex's `.codex/auth.json` and Claude Code's `.claude`, so one fixture root covers
+  /// them all. No field has a default and none can be changed, so a test names every location it searches.
   package struct Roots: Sendable, Equatable {
     let applications: URL
     let home: URL
     let binDirectories: [URL]
 
-    /// The locations a Mac installs codex in, for the account whose home is `home`: `/Applications`, that home,
+    /// The locations a Mac installs the CLIs in, for the account whose home is `home`: `/Applications`, that home,
     /// and Homebrew's bin directories on Apple silicon and Intel.
     package static func standard(home: URL) -> Roots {
       Roots(
@@ -70,14 +73,8 @@ package enum CodexBinary {
     /// What the login shell answered at launch. Unlike `cache` it survives a miss, so a fetch can check
     /// it again: a shell-found codex that is briefly absent, mid-reinstall, is found once it returns.
     let shellAnswer = OSAllocatedUnfairLock<String?>(initialState: nil)
-    /// Where launch detection's search stands, and the fetches waiting for it to finish.
-    private let detection = OSAllocatedUnfairLock<DetectionState>(initialState: .notStarted)
-
-    private enum DetectionState {
-      case notStarted
-      case running(waiting: [CheckedContinuation<Void, Never>])
-      case finished
-    }
+    /// Launch detection's search, which fetches wait for.
+    private let launchSearch = LaunchSearch()
 
     package init(
       roots: Roots, loginShell: URL, shellDeadline: TimeInterval = CodexBinary.loginShellDeadline,
@@ -89,41 +86,11 @@ package enum CodexBinary {
       self.log = log
     }
 
-    /// Starts launch detection's search, `forDetection()`, and returns at once, so launch never waits on the
-    /// login shell. The search runs on a GCD thread rather than one from the cooperative pool,
-    /// since it blocks while the shell answers. Only the first call starts it.
-    func startDetection() {
-      let starts = detection.withLock { state in
-        guard case .notStarted = state else { return false }
-        state = .running(waiting: [])
-        return true
-      }
-      guard starts else { return }
-      DispatchQueue.global(qos: .userInitiated).async { [self] in
-        _ = forDetection()
-        let waiting = detection.withLock { state in
-          defer { state = .finished }
-          guard case .running(let waiting) = state else { return [CheckedContinuation<Void, Never>]() }
-          return waiting
-        }
-        for continuation in waiting { continuation.resume() }
-      }
-    }
+    /// Starts launch detection's search, `forDetection()`, in the background.
+    func startDetection() { launchSearch.start { [self] in _ = forDetection() } }
 
-    /// Returns once launch detection's search has finished, or at once if it has or was never started. A fetch
-    /// waits here, so the first one after launch starts from what the search found, the login shell's answer
-    /// included. The wait is bounded as the search is, within what `loginShellDeadline` documents, and
-    /// cancelling the fetch does not cut it short.
-    func detectionFinished() async {
-      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-        let waits = detection.withLock { state in
-          guard case .running(let waiting) = state else { return false }
-          state = .running(waiting: waiting + [continuation])
-          return true
-        }
-        if !waits { continuation.resume() }
-      }
-    }
+    /// Returns once launch detection's search has finished, or at once if it has or was never started.
+    func detectionFinished() async { await launchSearch.finished() }
 
     /// For launch detection: the known locations, then the login shell.
     func forDetection() -> String? {
@@ -132,7 +99,7 @@ package enum CodexBinary {
           in: roots,
           fallback: { [self] in
             let answer = CodexBinary.loginShellLookup(
-              shell: loginShell, deadline: shellDeadline, outputDirectory: FileManager.default.temporaryDirectory, log: log)
+              for: "codex", shell: loginShell, deadline: shellDeadline, outputDirectory: FileManager.default.temporaryDirectory, log: log)
             if let answer { shellAnswer.withLock { $0 = answer } }
             return answer
           })
@@ -238,12 +205,13 @@ package enum CodexBinary {
     return candidates
   }
 
-  /// Asks `shell`, as a non-interactive login shell (`-lc`), where `command -v codex` points.
+  /// Asks `shell`, as a non-interactive login shell (`-lc`), where `command -v` finds the CLI named `name`: codex, or
+  /// claude for `ClaudeCode.Resolver`.
   ///
   /// For zsh, that reads `.zshenv`, `.zprofile` and `.zlogin` but not `.zshrc`, so it misses a tool that
   /// initialises in `.zshrc`, which is where asdf's setup puts it, and where nvm's installer does whenever a
   /// `.zshrc` exists. For bash, it reads `/etc/profile` and then the first of `.bash_profile`, `.bash_login`
-  /// and `.profile`, and `.bashrc` only when one of those sources it. Either way it finds codex on a `PATH`
+  /// and `.profile`, and `.bashrc` only when one of those sources it. Either way it finds a CLI on a `PATH`
   /// set during login, such as a custom npm prefix or a Homebrew outside its default prefixes. tcsh, which
   /// is also macOS's `csh`, rejects `-lc` before any command runs, so a lookup through it always comes back
   /// empty.
@@ -261,15 +229,17 @@ package enum CodexBinary {
   /// `outputDirectory` holds that file: the temporary directory, which the resolver passes, in the app and in tests
   /// that go through a resolver, where the file is uniquely named and the lookup removes it; a directory of the
   /// test's own in tests that call the lookup directly, since parallel test runs share the temporary directory.
-  static func loginShellLookup(shell: URL, deadline: TimeInterval, outputDirectory: URL, log: (_ message: String) -> Void) -> String? {
+  static func loginShellLookup(for name: String, shell: URL, deadline: TimeInterval, outputDirectory: URL, log: (_ message: String) -> Void)
+    -> String?
+  {
     let process = Process()
     process.executableURL = shell
-    process.arguments = ["-lc", loginShellCommand]
+    process.arguments = ["-lc", loginShellCommand(for: name)]
     let outputFile = outputDirectory.appendingPathComponent("tokenration-login-shell-\(UUID().uuidString)")
     guard FileManager.default.createFile(atPath: outputFile.path, contents: nil, attributes: [.posixPermissions: 0o600]),
       let output = try? FileHandle(forWritingTo: outputFile)
     else {
-      log("[codex] could not create the login shell's output file in \(outputFile.deletingLastPathComponent().path)")
+      log("[\(name)] could not create the login shell's output file in \(outputFile.deletingLastPathComponent().path)")
       return nil
     }
     // Removed once read; a background process still holding it keeps writing to a file no one can open.
@@ -283,7 +253,7 @@ package enum CodexBinary {
     let exited = DispatchSemaphore(value: 0)
     process.terminationHandler = { _ in exited.signal() }
     do { try process.run() } catch {
-      log("[codex] could not start login shell \(shell.path): \(error.localizedDescription)")
+      log("[\(name)] could not start login shell \(shell.path): \(error.localizedDescription)")
       return nil
     }
     guard exited.wait(timeout: .now() + deadline) == .success else {
@@ -302,29 +272,30 @@ package enum CodexBinary {
         kill(-pid, SIGKILL)
         ending = "terminated, and killed what it left running"
       }
-      log("[codex] login shell \(shell.path) gave no answer within \(String(format: "%g", deadline))s; \(ending)")
+      log("[\(name)] login shell \(shell.path) gave no answer within \(String(format: "%g", deadline))s; \(ending)")
       return nil
     }
     guard process.terminationStatus == 0 else {
       // After an uncaught signal `terminationStatus` holds the signal's number, not an exit status.
       let ending = process.terminationReason == .uncaughtSignal ? "was ended by signal" : "exited with status"
-      log("[codex] login shell \(shell.path) \(ending) \(process.terminationStatus)")
+      log("[\(name)] login shell \(shell.path) \(ending) \(process.terminationStatus)")
       return nil
     }
     // Split on every newline, CRLF included: as one `Character`, "\r\n" never matches a "\n" separator.
     let written = (try? Data(contentsOf: outputFile)) ?? Data()
+    let prefix = loginShellAnswerPrefix(for: name)
     let lines = String(decoding: written, as: UTF8.self).split(whereSeparator: \.isNewline)
-    guard let answerLine = lines.last(where: { $0.hasPrefix(loginShellAnswerPrefix) }) else {
-      log("[codex] login shell \(shell.path) gave no answer")
+    guard let answerLine = lines.last(where: { $0.hasPrefix(prefix) }) else {
+      log("[\(name)] login shell \(shell.path) gave no answer")
       return nil
     }
-    let path = String(answerLine.dropFirst(loginShellAnswerPrefix.count))
+    let path = String(answerLine.dropFirst(prefix.count))
     guard !path.isEmpty else {
-      log("[codex] login shell \(shell.path) found no codex on its PATH")
+      log("[\(name)] login shell \(shell.path) found no \(name) on its PATH")
       return nil
     }
     guard isLaunchable(path) else {
-      log("[codex] login shell \(shell.path) answered \(path), which is not an executable file")
+      log("[\(name)] login shell \(shell.path) answered \(path), which is not an executable file")
       return nil
     }
     return path
