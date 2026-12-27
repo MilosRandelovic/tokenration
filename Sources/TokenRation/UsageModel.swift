@@ -6,8 +6,8 @@ import UsageState
 /// Owns the current reading and the polling loop. `@Observable` so the SwiftUI panel
 /// re-renders on change; also fires `onChange` so the AppKit status-bar buttons refresh.
 ///
-/// Request discipline is the point of this class. The usage endpoint is shared with Claude
-/// Code and throttles hard, so **every** path to a request funnels through `refresh(trigger:)`,
+/// Request discipline is the point of this class. Each usage endpoint is shared with the provider's own
+/// CLI, and Claude's throttles hard, so **every** path to a request funnels through `refresh(trigger:)`,
 /// which enforces, in order: an active rate-limit deadline, a minimum gap since the last
 /// attempt, and network availability. The deadline, failure count and last-attempt time are
 /// persisted, so relaunches and repeated system wakes can't bypass a backoff that's in force.
@@ -19,9 +19,11 @@ import UsageState
   /// being throttled or offline, where waiting is the whole remedy — so the menu bar can ask
   /// for attention in one case and stay quiet in the other.
   private(set) var needsSignIn = false
-  /// The credentials on disk as last read by `refreshCredentialState()`, against which a hold's
-  /// recorded fingerprint is compared.
-  private var currentCredentialFingerprint: String?
+  /// The sign-in as last read, by `refreshSignInState()` or after a failure that records a hold on it, against which a
+  /// hold's recorded fingerprint is compared.
+  private var currentSignInFingerprint: String?
+  /// When the sign-in ends, as last read by `refreshSignInState()`.
+  private var signInEnds: Date?
   private(set) var isRefreshing = false
   /// Set while the usage endpoint is throttling us; the date is when we'll next retry.
   private(set) var rateLimitedUntil: Date?
@@ -31,6 +33,8 @@ import UsageState
   @ObservationIgnored private let provider: any UsageProviding
   @ObservationIgnored private let baseInterval: TimeInterval
   @ObservationIgnored private var loopTask: Task<Void, Never>?
+  /// Watches for the sign-in the user was sent to make.
+  @ObservationIgnored private var signInWatch: Task<Void, Never>?
   @ObservationIgnored private let network: any NetworkMonitoring
   @ObservationIgnored private let defaults: UserDefaults
 
@@ -43,12 +47,8 @@ import UsageState
   /// Minimum wait after a 429, even if the server suggests sooner: 15m, 30m … capped at 2h.
   private static let rateLimitFloor: TimeInterval = 15 * 60
   private static let maxRateLimitWait: TimeInterval = 2 * 60 * 60
-  /// No stored credentials needs user action, so check back rarely.
+  /// A missing sign-in needs user action, so check back rarely.
   private static let authRetryInterval: TimeInterval = 15 * 60
-  /// A rejected token is usually one the CLI has just rotated, with the replacement already in
-  /// the Keychain — so the first rejection is retried soon after. Kept above `minimumGap`, or the
-  /// retry would be skipped rather than attempted.
-  private static let rejectedTokenRetry: TimeInterval = 150
   /// While offline we don't attempt at all; reconnecting triggers a refresh.
   private static let offlineRetryInterval: TimeInterval = 5 * 60
   /// Default cadence between successful polls; published in the state file so readers can
@@ -64,7 +64,7 @@ import UsageState
   @ObservationIgnored private let nextAttemptKey: String
   @ObservationIgnored private let failuresKey: String
   @ObservationIgnored private let lastAttemptKey: String
-  @ObservationIgnored private let heldCredentialKey: String
+  @ObservationIgnored private let heldSignInKey: String
 
   /// Which source this model polls.
   let source: Provider
@@ -88,7 +88,7 @@ import UsageState
     self.nextAttemptKey = "nextAttemptAt.\(suffix)"
     self.failuresKey = "consecutiveFailures.\(suffix)"
     self.lastAttemptKey = "lastAttemptAt.\(suffix)"
-    self.heldCredentialKey = "rejectedCredential.\(suffix)"
+    self.heldSignInKey = "rejectedCredential.\(suffix)"
     // Restore any backoff that was in force when we last ran.
     let legacyDeadline = defaults.object(forKey: deadlineKey) as? Date
     if let legacyDeadline, legacyDeadline > Date() { rateLimitedUntil = legacyDeadline }
@@ -108,23 +108,84 @@ import UsageState
     startNetworkMonitor()
   }
 
-  /// Ask the provider whether its credentials are usable, and reflect that immediately.
+  /// Ask the provider whether its sign-in is usable, and reflect that immediately.
   ///
   /// Called at start-up because a restored backoff carries the wait but not the reason: without
   /// this the menu bar would show stale numbers under a normal glyph until the next attempt
   /// failed, which can be a quarter of an hour away.
-  func refreshCredentialState() async {
-    let problem = await provider.credentialProblem()
-    let fingerprint = await provider.credentialFingerprint()
-    // Only set the message, never clear one: an unrelated failure — a throttle, a bad response
-    // — is still the last thing that actually happened, and a successful fetch clears it anyway.
-    if let problem { lastError = problem.errorDescription }
-    let signInChanged = (problem != nil) != needsSignIn
-    let credentialChanged = fingerprint != currentCredentialFingerprint
-    guard signInChanged || credentialChanged else { return }
-    needsSignIn = problem != nil
-    currentCredentialFingerprint = fingerprint
+  func refreshSignInState() async {
+    guard let state = await provider.signInState() else { return }
+    // A sign-in that a fetch was refused with is no better for looking sound: one with no plan behind it, such as an API
+    // key, has no usage to give. `needsSignIn` is not stored, so after a relaunch this holds only from the next attempt.
+    let isMissing = state.problem != nil || (needsSignIn && state.fingerprint == heldSignInFingerprint)
+    let changed = isMissing != needsSignIn || state.fingerprint != currentSignInFingerprint || state.ends != signInEnds
+    // Only set the message, never clear one for a sign-in that merely looks fine: an unrelated failure — a throttle, a
+    // bad response — is still the last thing that actually happened, and a successful fetch clears it anyway.
+    if let problem = state.problem { lastError = problem.errorDescription }
+    guard changed else { return }
+    needsSignIn = isMissing
+    currentSignInFingerprint = state.fingerprint
+    signInEnds = state.ends
+    // A new sign-in ends a sign-in hold, so the message of the failure behind it goes too.
+    if !isMissing, signInReplacedSinceHold { lastError = nil }
     onChange?()
+  }
+
+  // MARK: - Signing in
+
+  /// What the panel says about the sign-in, beside a button that starts one.
+  enum SignInOffer: Equatable {
+    /// There is no usable sign-in, which `lastError` already says.
+    case missing
+    /// The sign-in still works but ends by this date, whatever it is used for until then.
+    case ending(Date)
+  }
+
+  /// How long before a sign-in's latest end the panel offers a new one. Claude Code gives a sign-in two dates three days
+  /// apart to end between and reports the later one, so this is about two days before the earlier.
+  static let signInWarning: TimeInterval = 5 * 86400
+
+  /// What to offer at `now`, or nil when the sign-in is fine or the provider has no sign-in to start.
+  func signInOffer(at now: Date) -> SignInOffer? {
+    guard provider.startSignIn != nil else { return nil }
+    if needsSignIn { return .missing }
+    guard let signInEnds, signInEnds.timeIntervalSince(now) < Self.signInWarning else { return nil }
+    return .ending(signInEnds)
+  }
+
+  /// Starts the provider's own sign-in and then watches for it to be made, for about ten minutes, so the numbers come back
+  /// without the user returning to the panel. Once it is made the poll loop starts over, and its first attempt passes the
+  /// guards in `refresh` like any other. Asked again, it starts the sign-in again.
+  func signIn(checkingEvery interval: Duration = .seconds(10)) {
+    guard let startSignIn = provider.startSignIn else { return }
+    signInWatch?.cancel()
+    signInWatch = Task { [weak self] in
+      guard let self else { return }
+      let before = currentSignInFingerprint
+      do { try await startSignIn() } catch {
+        // Cancelled while still asking the CLI, by a second click or by `stop()`: that says nothing of the CLI.
+        guard !Task.isCancelled else { return }
+        log("could not start a sign-in: \(error.localizedDescription)")
+        lastError = error.localizedDescription
+        onChange?()
+        return
+      }
+      log("sign-in started")
+      for _ in 0..<60 {
+        try? await Task.sleep(for: interval)
+        guard !Task.isCancelled else { return }
+        await refreshSignInState()
+        guard !Task.isCancelled else { return }
+        // Starting the loop over cancels a fetch it has in flight, so that waits for the next check.
+        guard !needsSignIn, currentSignInFingerprint != before, !isRefreshing else { continue }
+        log("signed in")
+        // `stop()` cancels this very task, which is harmless: `start()` makes tasks of its own, and this one returns next.
+        stop()
+        start()
+        return
+      }
+      log("no sign-in was made")
+    }
   }
 
   /// Log with the provider name, so a log every provider shares stays readable.
@@ -157,17 +218,27 @@ import UsageState
   /// Record a backoff that survives stop/start and relaunch.
   private func holdOff(_ seconds: TimeInterval) { nextAttemptAt = Date().addingTimeInterval(seconds) }
 
-  /// The credential fingerprint that was rejected, when the current hold is an auth hold.
-  /// Set only by the auth paths, so a 429 hold never carries one and is never cut short.
-  private var heldCredentialFingerprint: String? {
-    get { defaults.string(forKey: heldCredentialKey) }
-    set { if let newValue { defaults.set(newValue, forKey: heldCredentialKey) } else { defaults.removeObject(forKey: heldCredentialKey) } }
+  /// The fingerprint of the sign-in behind the failure that caused the hold, recorded only for a sign-in hold: one that a
+  /// new sign-in ends, after an error whose `UsageError.mayNeedSignIn` is true. A 429 hold never carries one and is never
+  /// cut short.
+  private var heldSignInFingerprint: String? {
+    get { defaults.string(forKey: heldSignInKey) }
+    set { if let newValue { defaults.set(newValue, forKey: heldSignInKey) } else { defaults.removeObject(forKey: heldSignInKey) } }
+  }
+
+  /// Records the sign-in behind the failure just met when a new one may end the hold after it, and none otherwise. The
+  /// cache follows the reading the hold was recorded from: against an older one `heldUntil` would call the hold over while
+  /// `refresh` still refuses. A failure that records none leaves the cache alone, since filling an empty one would look like
+  /// a change of sign-in to the watch in `signIn(checkingEvery:)`.
+  private func recordHeldSignIn(newSignInMayEndHold: Bool) async {
+    heldSignInFingerprint = newSignInMayEndHold ? await provider.signInState()?.fingerprint : nil
+    currentSignInFingerprint = heldSignInFingerprint ?? currentSignInFingerprint
   }
 
   private func clearBackoff() {
     setRateLimited(until: nil)
     nextAttemptAt = nil
-    heldCredentialFingerprint = nil
+    heldSignInFingerprint = nil
   }
 
   // MARK: - Loop
@@ -176,7 +247,7 @@ import UsageState
     guard loopTask == nil else { return }
     log("poll loop started")
     // Independent of the poll loop, which may be held off for a long time before it runs.
-    Task { await refreshCredentialState() }
+    Task { await refreshSignInState() }
     loopTask = Task { [weak self] in
       while !Task.isCancelled {
         guard let self else { return }
@@ -188,6 +259,7 @@ import UsageState
   }
 
   func stop() {
+    signInWatch?.cancel()
     guard loopTask != nil else { return }
     log("poll loop stopped")
     loopTask?.cancel()
@@ -205,23 +277,22 @@ import UsageState
     // that succeeded. Miss either and the button takes a click it cannot act on. Its third
     // guard, being offline, has no deadline to report; the panel reads `isOffline` for it instead.
     //
-    // The exception is a spent auth hold. It exists to wait for exactly one thing — different
-    // credentials — and `refresh` cuts it short the moment they arrive, so reporting it here
-    // would refuse a click that would have worked, for the rest of an interval measured in
-    // quarter-hours. The 429 and minimum-gap deadlines are unaffected; neither is escapable.
-    let backoffEnds = authHoldIsSpent ? nil : nextAttemptAt
+    // The exception is a sign-in hold once there is a new sign-in. `refresh` cuts it short the
+    // moment there is one, so reporting it here would refuse a click that would have worked, for
+    // the rest of the wait. The 429 and minimum-gap deadlines are unaffected; neither is escapable.
+    let backoffEnds = signInReplacedSinceHold ? nil : nextAttemptAt
     let gapEnds = lastAttemptAt.map { $0.addingTimeInterval(Self.minimumGap) }
     let deadline = [backoffEnds, rateLimitedUntil, gapEnds].compactMap { $0 }.max()
     guard let deadline, deadline > Date() else { return nil }
     return deadline
   }
 
-  /// Whether the hold in force is an auth hold whose credentials have since been replaced — the
-  /// synchronous twin of `credentialsReplaced()`, reading the fingerprint cached by
-  /// `refreshCredentialState()` because the UI reads this during layout and cannot await.
+  /// Whether the hold in force is a sign-in hold whose sign-in has since been replaced — the
+  /// synchronous twin of `signInReplaced()`, reading the cached `currentSignInFingerprint`
+  /// because the UI reads this during layout and cannot await.
   /// False until that cache is populated, so a launch never enables the button on a guess.
-  private var authHoldIsSpent: Bool {
-    guard let rejected = heldCredentialFingerprint, let current = currentCredentialFingerprint else { return false }
+  private var signInReplacedSinceHold: Bool {
+    guard let rejected = heldSignInFingerprint, let current = currentSignInFingerprint else { return false }
     return rejected != current
   }
 
@@ -244,11 +315,10 @@ import UsageState
     let effectiveDeadline = [nextAttemptAt, rateLimitedUntil].compactMap { $0 }.max()
     if let until = effectiveDeadline {
       if until > Date() {
-        // Credentials replaced since they were rejected: the hold exists to wait for exactly
-        // this, so attempt now rather than sitting out the rest of it. Only the auth paths
-        // record a fingerprint, so a 429 — the server asking for quiet — still holds.
-        if await credentialsReplaced() {
-          log("credentials replaced since they were rejected — attempting now")
+        // The sign-in changed since the failure: that ends a sign-in hold, so attempt now rather
+        // than sitting out the rest of it. A 429 — the server asking for quiet — still holds.
+        if await signInReplaced() {
+          log("the sign-in changed since the failure — attempting now")
           clearBackoff()
           consecutiveFailures = 0
         } else {
@@ -305,23 +375,12 @@ import UsageState
       let wait = max(retryAfter ?? 0, jittered(floor))
       setRateLimited(until: Date().addingTimeInterval(wait))
       holdOff(wait)
+      heldSignInFingerprint = nil
       lastError = "Rate limited"
       needsSignIn = false
       log(
         "HTTP 429 (retry-after \(retryAfter.map { String(Int($0)) } ?? "none"), "
           + "failures \(consecutiveFailures)) — holding off \(Int(wait))s")
-      return wait
-    } catch UsageError.sessionExpired {
-      consecutiveFailures += 1
-      setRateLimited(until: nil)
-      lastError = UsageError.sessionExpired.errorDescription
-      needsSignIn = true
-      // A first rejection is treated as a token the CLI has just rotated, so it is retried soon.
-      // One that repeats means the credentials really are stale and only a sign-in fixes it.
-      let wait = jittered(consecutiveFailures == 1 ? Self.rejectedTokenRetry : Self.authRetryInterval)
-      holdOff(wait)
-      heldCredentialFingerprint = await provider.credentialFingerprint()
-      log("token rejected (failures \(consecutiveFailures)) — retrying in \(Int(wait))s")
       return wait
     } catch let error as UsageError where error.isMissingSignIn {
       consecutiveFailures += 1
@@ -330,8 +389,8 @@ import UsageState
       needsSignIn = true
       let wait = jittered(Self.authRetryInterval)
       holdOff(wait)
-      heldCredentialFingerprint = await provider.credentialFingerprint()
-      log("no stored credentials — retrying in \(Int(wait))s")
+      await recordHeldSignIn(newSignInMayEndHold: true)
+      log("no usable sign-in — retrying in \(Int(wait))s")
       return wait
     } catch {
       consecutiveFailures += 1
@@ -340,6 +399,7 @@ import UsageState
       needsSignIn = false
       let wait = jittered(min(Self.firstBackoff * pow(2, Double(consecutiveFailures - 1)), Self.maxBackoff))
       holdOff(wait)
+      await recordHeldSignIn(newSignInMayEndHold: (error as? UsageError)?.mayNeedSignIn == true)
       log("error (failures \(consecutiveFailures)): \(error.localizedDescription) " + "— backing off \(Int(wait))s")
       return wait
     }
@@ -359,10 +419,10 @@ import UsageState
     }
   }
 
-  /// Whether the credentials on disk differ from the ones whose rejection caused the hold.
-  /// False whenever the hold has no fingerprint, so non-auth holds are left alone.
-  private func credentialsReplaced() async -> Bool {
-    guard let rejected = heldCredentialFingerprint, let current = await provider.credentialFingerprint() else { return false }
+  /// Whether the sign-in differs from the one behind the failure that caused the hold.
+  /// False whenever the hold has no fingerprint, so only a sign-in hold is cut short.
+  private func signInReplaced() async -> Bool {
+    guard let rejected = heldSignInFingerprint, let current = await provider.signInState()?.fingerprint else { return false }
     return current != rejected
   }
 

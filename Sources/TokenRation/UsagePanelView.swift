@@ -75,13 +75,20 @@ struct UsagePanelView: View {
 
   @ViewBuilder private var content: some View {
     if let model {
+      let offer = model.signInOffer(at: now)
       if model.snapshot.hasData {
         ForEach(model.snapshot.metrics) { metric in row(metric) }
         // Data is still shown above; flag when it's no longer current.
         if model.rateLimitedUntil != nil {
           footnote("Rate limited — showing last update\(retryText)", systemImage: "hourglass")
         } else if let error = model.lastError {
-          footnote(error, systemImage: "exclamationmark.triangle.fill")
+          HStack {
+            footnote(error, systemImage: "exclamationmark.triangle.fill")
+            if offer == .missing {
+              Spacer()
+              signInButton(for: model)
+            }
+          }
         }
       } else if model.rateLimitedUntil != nil {
         statusCard(
@@ -90,10 +97,28 @@ struct UsagePanelView: View {
             + "automatically\(retryText).")
       } else if let error = model.lastError {
         statusCard(symbol: "exclamationmark.triangle.fill", title: "Unavailable", message: error)
+        if offer == .missing { signInButton(for: model).frame(maxWidth: .infinity) }
       } else {
         loadingState
       }
+      if case .ending(let date) = offer {
+        HStack {
+          footnote("Sign-in ends by \(date.formatted(.dateTime.day().month()))", systemImage: "calendar.badge.exclamationmark")
+          Spacer()
+          signInButton(for: model)
+        }
+      }
     }
+  }
+
+  /// Starts the provider's own sign-in.
+  private func signInButton(for model: UsageModel) -> some View {
+    Button("Sign in…") {
+      // The panel floats above every window, so it would cover the Terminal window this opens.
+      // `StatusBarController.trackTick()` notices that it is gone and finishes hiding it.
+      NSApp.keyWindow?.orderOut(nil)
+      model.signIn()
+    }.controlSize(.small).help("Opens Terminal, where Claude Code signs you in")
   }
 
   private var header: some View {
@@ -254,8 +279,8 @@ struct UsagePanelView: View {
         Label("Up to date", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
       }
       Text(
-        "Your Claude, Codex and Grok usage in the menu bar.\n\n" + "No separate sign-in: it reuses the sign-ins the Claude Code, Codex "
-          + "and Grok Build CLIs already store, and never changes them itself."
+        "Your Claude, Codex and Grok usage in the menu bar.\n\n" + "No sign-in of its own: it uses the ones the Claude Code, Codex "
+          + "and Grok Build CLIs store, and never changes them itself."
       ).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       Link("github.com/MilosRandelovic/tokenration", destination: URL(string: "https://github.com/MilosRandelovic/tokenration")!).font(
         .caption)

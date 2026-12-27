@@ -1,109 +1,121 @@
 import Foundation
-import os
 
-/// Where the Claude provider reads its OAuth token: the login Keychain in the app, a fixture in tests.
-protocol ClaudeCredentials: Sendable {
-  /// The token a request sends, or the `UsageError` that stops one.
-  func token() throws -> String
-  /// A value that changes when the credential does, so a sign-in can end an auth hold at once.
-  func fingerprint() throws -> String
-}
-
-/// Claude Code's credential in the login Keychain, read through `tool`.
-struct KeychainCredentials: ClaudeCredentials {
-  let service: String
-  /// What reads the Keychain: `/usr/bin/security` in the app, a fixture in tests.
-  let tool: URL
-  /// Where a failed read is recorded: the app's log in the app. A failure is logged once, until a read
-  /// succeeds or fails differently, since credentials are read on every attempt and every panel open.
-  let log: @Sendable (_ message: String) -> Void
-  private let lastFailure = OSAllocatedUnfairLock<String?>(initialState: nil)
-
-  init(service: String = "Claude Code-credentials", tool: URL, log: @escaping @Sendable (_ message: String) -> Void) {
-    self.service = service
-    self.tool = tool
-    self.log = log
-  }
-
-  func token() throws -> String {
-    let token = try KeychainToken.read(service: service, tool: tool) { reason in
-      let isNew = lastFailure.withLock { last in
-        defer { last = reason }
-        return last != reason
-      }
-      if isNew { log("[claude] Keychain read: \(reason)") }
-    }
-    lastFailure.withLock { $0 = nil }
-    return token
-  }
-
-  func fingerprint() throws -> String { KeychainToken.fingerprint(of: try token()) }
-}
-
-/// Live usage from `GET https://api.anthropic.com/api/oauth/usage` — the same endpoint
-/// Claude Code's `/usage` command uses — authenticated with the OAuth token from the
-/// login Keychain. Empirically the only required header is `Authorization: Bearer`; the
-/// `anthropic-beta` header is sent too, matching the CLI.
+/// Reads Claude usage by asking Claude Code, the CLI the user installed or the copy the Claude app keeps, which gets it with
+/// the login it holds and renews (see `ClaudeCode`).
 struct ClaudeUsageProvider: UsageProviding {
   let provider = Provider.claude
-  var endpoint = URL(string: "https://api.anthropic.com/api/oauth/usage")!
-  /// Asks the endpoint: the session `LiveDependencies` makes in the app, a stub in tests.
-  let session: URLSession
-  /// Where the token comes from: `KeychainCredentials` in the app, a fixture in tests.
-  let credentials: any ClaudeCredentials
+  /// Finds `claude`: the one `AppDependencies` builds in the app, on a fixture of a test's own in tests.
+  let resolver: ClaudeCode.Resolver
+  /// Where the sign-in script is written: the temporary directory in the app, a directory of its own in a test.
+  let scriptDirectory: URL
+  /// Opens the sign-in script as Finder would, which is in Terminal, and says whether it did.
+  let open: @MainActor @Sendable (_ file: URL) -> Bool
+  /// Hard ceiling for one exchange with Claude Code: spawn, a renewal of the login when it is due, and the answer.
+  var timeout: TimeInterval = 30
 
-  /// Absent or unusable credentials get a marker rather than nil, so that signing back in reads
-  /// as a change and clears the hold immediately instead of waiting out the auth interval.
-  func credentialFingerprint() async -> String? { (try? credentials.fingerprint()) ?? "none" }
-
-  /// Reads the credential the way a fetch would and reports what would refuse it. No request is
-  /// made: an expired or missing token is visible in the Keychain itself.
-  func credentialProblem() async -> UsageError? {
-    do {
-      _ = try credentials.token()
-      return nil
-    } catch let error as UsageError { return error } catch { return .notSignedIn }
+  /// One `claude` that cannot be started, ends without answering or does not know the request leaves the next to be asked:
+  /// an old or broken install would otherwise hide the Claude app's working copy. Any other failure would only repeat, and
+  /// a second `claude` asked after one that took too long would put the same request to Anthropic again, so those end the
+  /// fetch.
+  func fetch() async throws -> UsageSnapshot {
+    let binaries = await resolver.binaries()
+    if binaries.isEmpty { resolver.log("[claude] no claude in \(resolver.searchedFolders)") }
+    var refusal = UsageError.claudeUnavailable
+    for binary in binaries {
+      do { return try await usage(through: binary) } catch UsageError.claudeUnavailable {
+        resolver.log("[claude] \(binary.path) did not answer")
+      } catch UsageError.claudeUnsupported {
+        resolver.log("[claude] \(binary.path) does not know the request for usage")
+        refusal = .claudeUnsupported
+      }
+    }
+    throw refusal
   }
 
-  func fetch() async throws -> UsageSnapshot {
-    let token = try credentials.token()
-
-    var request = URLRequest(url: endpoint)
-    request.timeoutInterval = 10
-    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-    request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
-    request.setValue("TokenRation", forHTTPHeaderField: "User-Agent")
-
-    let (data, response) = try await session.data(for: request)
-    guard let http = response as? HTTPURLResponse else { throw UsageError.badResponse }
-    switch http.statusCode {
-    case 200: break
-    case 401, 403: throw UsageError.sessionExpired
-    case 429: throw UsageError.rateLimited(retryAfter: RetryAfter.seconds(http.value(forHTTPHeaderField: "Retry-After")))
-    default: throw UsageError.requestFailed(http.statusCode)
+  /// Claude Code calls an answer a success even when it could not reach Anthropic: it then repeats what it last knew, or
+  /// gives no `rate_limits` at all. What it repeats is whole while it is under about a minute old, which is current enough
+  /// to be a reading, and comes without `limits` once it is older. Taken as a reading, that would show old spend as current
+  /// and drop every limit, so only an answer with `limits` is one.
+  private func usage(through binary: URL) async throws -> UsageSnapshot {
+    let answer: UsageAnswer = try await ask(binary, ClaudeCode.usageRequest)
+    guard let usage = answer.rateLimits, usage.limits != nil else {
+      guard let hasPlan = answer.rateLimitsAvailable else { throw UsageError.badResponse }
+      if !hasPlan { throw UsageError.notSignedIn }
+      // A sign-in that has ended still counts as one here, so the difference has to be asked for.
+      throw await signInState()?.problem ?? UsageError.claudeNoReading
     }
-
-    guard let payload = try? JSONDecoder().decode(UsageResponse.self, from: data) else { throw UsageError.badResponse }
-    // Every field is optional and a limit of an unknown kind is skipped, so a body of another shape, such as one
-    // whose limits or their kinds were renamed and that carries no spend either, still decodes, to a reading with
-    // nothing in it. Taken as a reading, it would drop the last numbers and show the tab as loading, with nothing in
-    // the log to say why.
-    let snapshot = payload.snapshot(now: Date())
+    // Every field is optional and a limit of an unknown kind is skipped, so an answer whose kinds of limit were
+    // renamed and that carries no spend either still decodes, to a reading with nothing in it. Taken as a reading, it
+    // would drop the last numbers and show the tab as loading, with nothing in the log to say why.
+    let snapshot = usage.snapshot(now: Date())
     guard !snapshot.metrics.isEmpty else { throw UsageError.badResponse }
     return snapshot
+  }
+
+  func signInState() async -> SignInState? { await readSignIn()?.signIn.state(at: Date()) }
+
+  /// Signs in with a `claude` that answers, so a broken install cannot be the one Terminal is given.
+  var startSignIn: (@Sendable () async throws -> Void)? {
+    {
+      guard let binary = await readSignIn()?.binary else { throw UsageError.claudeUnavailable }
+      let script = try ClaudeCode.writeSignInScript(running: binary, in: scriptDirectory)
+      guard await open(script) else { throw UsageError.signInNotOpened }
+    }
+  }
+
+  /// The sign-in, and the `claude` that told of it. All of them use the same one, but an older `claude` does not say when it
+  /// ends, so its answer stands only when no other does.
+  private func readSignIn() async -> (binary: URL, signIn: ClaudeCode.SignIn)? {
+    var undated: (binary: URL, signIn: ClaudeCode.SignIn)?
+    for binary in await resolver.binaries() {
+      guard let signIn: ClaudeCode.SignIn = try? await ask(binary, ClaudeCode.signInRequest) else { continue }
+      if !signIn.loggedIn || signIn.loginExpiresAt != nil { return (binary, signIn) }
+      undated = undated ?? (binary, signIn)
+    }
+    return undated
+  }
+
+  /// npm installs `claude` as a launcher that needs `node`, so it runs with the `PATH` codex does.
+  private func ask<Answer: Decodable & Sendable>(_ binary: URL, _ request: RPCRequest) async throws -> Answer {
+    let searchPath = CodexUsageProvider.searchPath(
+      for: binary.path, binDirectories: resolver.roots.binDirectories, inherited: ProcessInfo.processInfo.environment["PATH"])
+    let exchange = RPCExchange<Answer>(binary: binary.path, request: request, searchPath: searchPath, log: resolver.log, beforeLaunch: nil)
+    return try await exchange.run(timeout: timeout)
   }
 }
 
 // MARK: - Wire format
 
-/// The subset of the `/api/oauth/usage` response we render. The endpoint returns more
+/// Claude Code's answer to `ClaudeCode.usageRequest`.
+private struct UsageAnswer: Decodable, Sendable {
+  /// Whether there is a plan to have usage of: false when signed out, or signed in with an API key.
+  let rateLimitsAvailable: Bool?
+  /// What Anthropic answered Claude Code; nil when nothing could be fetched.
+  let rateLimits: UsageResponse?
+
+  enum CodingKeys: String, CodingKey {
+    case rateLimitsAvailable = "rate_limits_available"
+    case rateLimits = "rate_limits"
+  }
+
+  /// `rate_limits` is always sent, as null when there is nothing, so an answer without the key has changed shape. Decoded as
+  /// an optional rather than if present, null is nil and a missing key fails, or it would pass for nothing fetched.
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    rateLimitsAvailable = try container.decodeIfPresent(Bool.self, forKey: .rateLimitsAvailable)
+    rateLimits = try container.decode(UsageResponse?.self, forKey: .rateLimits)
+  }
+}
+
+/// The subset of Anthropic's usage response we render. It holds more
 /// (per-model duplicates, daily breakdowns); we read the normalised `limits[]` array plus
 /// `spend`, which together cover session, weekly, per-model (incl. Fable) and dollars.
-private struct UsageResponse: Decodable {
+private struct UsageResponse: Decodable, Sendable {
+  /// Nil in what Claude Code repeats from a cache more than about a minute old when it cannot fetch.
   let limits: [Limit]?
   let spend: Spend?
 
-  struct Limit: Decodable {
+  struct Limit: Decodable, Sendable {
     let kind: String?
     let percent: Double?
     let severity: String?
@@ -117,9 +129,9 @@ private struct UsageResponse: Decodable {
       case resetsAt = "resets_at"
       case scope
     }
-    struct Scope: Decodable {
+    struct Scope: Decodable, Sendable {
       let model: Model?
-      struct Model: Decodable {
+      struct Model: Decodable, Sendable {
         let displayName: String?
 
         enum CodingKeys: String, CodingKey { case displayName = "display_name" }
@@ -127,12 +139,12 @@ private struct UsageResponse: Decodable {
     }
   }
 
-  struct Spend: Decodable {
+  struct Spend: Decodable, Sendable {
     let used: Money?
     let limit: Money?
     let percent: Double?
     let severity: String?
-    struct Money: Decodable {
+    struct Money: Decodable, Sendable {
       let amountMinor: Int?
       let currency: String?
       let exponent: Int?
@@ -154,7 +166,7 @@ private struct UsageResponse: Decodable {
   private static func metric(from limit: Limit) -> DisplayMetric? {
     let percent = Int((limit.percent ?? 0).rounded())
     let severity = Severity(apiValue: limit.severity)
-    let resetsAt = parseDate(limit.resetsAt)
+    let resetsAt = limit.resetsAt.flatMap(ClaudeCode.parseDate)
     let fraction = Double(percent) / 100
     switch limit.kind {
     case "session":
@@ -193,18 +205,6 @@ private struct UsageResponse: Decodable {
   }
 
   private static func amount(_ money: Spend.Money) -> Double { Double(money.amountMinor ?? 0) / pow(10, Double(money.exponent ?? 2)) }
-
-  /// The endpoint's timestamps carry fractional seconds (e.g. `...59.783216+00:00`);
-  /// fall back to a non-fractional parse if that ever changes.
-  private static func parseDate(_ string: String?) -> Date? {
-    guard let string else { return nil }
-    let withFraction = ISO8601DateFormatter()
-    withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = withFraction.date(from: string) { return date }
-    let plain = ISO8601DateFormatter()
-    plain.formatOptions = [.withInternetDateTime]
-    return plain.date(from: string)
-  }
 }
 
 /// Formats a currency amount for both the compact menu-bar text and the detailed menu line.
@@ -216,21 +216,5 @@ enum Money {
     formatter.maximumFractionDigits = fractionDigits
     formatter.minimumFractionDigits = fractionDigits
     return formatter.string(from: NSNumber(value: amount)) ?? "\(currency) \(amount)"
-  }
-}
-
-/// Reads a `Retry-After` header for any provider asking over HTTP.
-enum RetryAfter {
-  /// `Retry-After` is either a number of seconds or an HTTP-date; parsing only the former
-  /// silently dropped the server's guidance and let us retry far too soon.
-  static func seconds(_ header: String?) -> TimeInterval? {
-    guard let header = header?.trimmingCharacters(in: .whitespaces), !header.isEmpty else { return nil }
-    if let seconds = TimeInterval(header) { return max(seconds, 0) }
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(identifier: "GMT")
-    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-    guard let date = formatter.date(from: header) else { return nil }
-    return max(date.timeIntervalSinceNow, 0)
   }
 }

@@ -14,15 +14,13 @@ import os
 struct StubProvider: UsageProviding {
   let provider: Provider
   let outcome: @Sendable () throws -> UsageSnapshot
-  /// Stands in for credentials that are missing or expired without an attempt being made.
-  var credentialFault: UsageError? = nil
-  /// Stands in for the credentials on disk; read through a box so a test can swap them
-  /// mid-flight the way the CLI rewriting the Keychain does.
-  var credentials: Box<String>? = nil
+  /// The sign-in, read through a box so a test can swap it mid-flight the way signing in to the CLI does, some time after
+  /// `startSignIn` has returned.
+  var signIn = Box<SignInState?>(SignInState(fingerprint: "stub", problem: nil))
+  var startSignIn: (@Sendable () async throws -> Void)? = nil
 
   func fetch() async throws -> UsageSnapshot { try outcome() }
-  func credentialFingerprint() async -> String? { credentials?.value }
-  func credentialProblem() async -> UsageError? { credentialFault }
+  func signInState() async -> SignInState? { signIn.value }
 }
 
 /// A value a `@Sendable` provider can read and a test can change.
@@ -232,7 +230,7 @@ func fixtureRoots(under root: URL) -> CodexBinary.Roots {
 }
 
 /// Dependencies on fixtures of the test's own: `roots`, a login shell that is `loginShell` or one that does not exist,
-/// `defaults` or fresh ones, a stub session, a stub network and notifier, and a Keychain tool under the roots' home.
+/// `defaults` or fresh ones, a stub session, a stub network and notifier, and nothing that opens a file.
 func makeDependencies(
   roots: CodexBinary.Roots, loginShell: URL? = nil, defaults: UserDefaults = makeDefaults(),
   log: @escaping @Sendable (String) -> Void = discardLog
@@ -240,8 +238,7 @@ func makeDependencies(
   AppDependencies(
     roots: roots, loginShell: loginShell ?? roots.home.appendingPathComponent("no-shell"), defaults: defaults,
     session: StubURLProtocol.session(answering: StubURLProtocol.respond(500)), log: log, published: nil, publish: { _ in },
-    makeNetworkMonitor: { StubNetwork() }, notifier: SilentNotifier(), version: "1.0.0",
-    keychainTool: roots.home.appendingPathComponent("security"))
+    makeNetworkMonitor: { StubNetwork() }, notifier: SilentNotifier(), version: "1.0.0", openFile: { _ in true })
 }
 
 /// How a script run ended and what it printed.

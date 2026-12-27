@@ -812,11 +812,10 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertEqual(logged.value.map { $0.contains("no replacement found") }, [false, false, true, false], "the miss once: \(logged.value)")
   }
 
-  /// Detection reports each provider set up: Claude by Claude Code's `.claude` directory under the home it
-  /// is given, Codex by the provider's own check, its credentials under its resolver's roots, after which
-  /// the search may ask the login shell. The two homes differ, so a check that looked in the other's would
-  /// fail. Grok needs both its sign-in and a `grok` to run, so neither alone shows it, except that its sign-in alone
-  /// does when nothing else is set up.
+  /// Detection reports each provider set up: Claude by Claude Code's `.claude` directory and Codex by its credentials, each
+  /// under its own resolver's roots, after which the search for its CLI may ask the login shell. The homes differ, so a
+  /// check that looked in another's would fail. Grok needs both its sign-in and a `grok` to run, so neither alone shows
+  /// it, except that its sign-in alone does when nothing else is set up.
   func testDetectionReportsEachProviderSetUp() async throws {
     let root = try makeRoot()
     let home = root.appendingPathComponent("claude-home")
@@ -825,38 +824,47 @@ final class CodexBinaryTests: XCTestCase {
     let fixture = try makeMarkerShell(under: root)
     let logged = Box<[String]>([])
     let codex = CodexUsageProvider(binaryResolver: resolver(roots: roots(under: root), shell: fixture.shell, logged: logged))
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [], "nothing set up")
+    let claudeResolver = ClaudeCode.Resolver(
+      roots: CodexBinary.Roots(applications: root, home: home, binDirectories: []), loginShell: URL(fileURLWithPath: "/usr/bin/false"),
+      log: discardLog)
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [],
+      "nothing set up")
     await codex.binaryResolver.detectionFinished()
     XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.marker.path), "without Codex's credentials the shell is never asked")
 
     try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.claude])
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.claude])
 
     try makeCredentials(under: root)
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.claude, .codex])
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.claude, .codex])
     await codex.binaryResolver.detectionFinished()
     XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.marker.path), "with Codex's credentials the shell is asked")
     XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
     XCTAssertTrue(logged.value.first?.contains(fixture.answer) == true, "found through the login shell: \(logged.value)")
 
     try FileManager.default.removeItem(at: claude)
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex])
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.codex])
 
     _ = try makeExecutable("grok-homebrew/grok", under: root)
     XCTAssertEqual(
-      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex],
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.codex],
       "a Grok Build that is not signed in")
     try FileManager.default.createDirectory(at: home.appendingPathComponent(".grok"), withIntermediateDirectories: true)
     try Data("{}".utf8).write(to: GrokSignIn.file(home: home))
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex, .grok])
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.codex, .grok])
 
     try FileManager.default.removeItem(at: homebrew)
     XCTAssertEqual(
-      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex],
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.codex],
       "a sign-in an uninstalled Grok Build left behind")
     try FileManager.default.removeItem(at: root.appendingPathComponent("home/.codex/auth.json"))
     XCTAssertEqual(
-      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.grok],
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.grok],
       "with nothing else set up, a sign-in alone shows Grok")
   }
 

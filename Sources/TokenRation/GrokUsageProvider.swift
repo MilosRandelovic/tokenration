@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import os
 
@@ -30,13 +31,18 @@ struct GrokSignIn: Sendable, Equatable {
     let signIns = entries.values.compactMap { entry -> GrokSignIn? in
       guard let key = entry.key, !key.isEmpty, entry.isXAI else { return nil }
       let expiry = entry.expiresAt.flatMap(parseDate) ?? entry.createTime.flatMap(parseDate).map { $0 + defaultLifetime }
-      let issue = KeychainToken.fingerprint(of: [key, entry.expiresAt ?? "", entry.createTime ?? ""].joined(separator: "\n"))
+      let issue = Self.fingerprint(of: [key, entry.expiresAt ?? "", entry.createTime ?? ""].joined(separator: "\n"))
       return GrokSignIn(key: key, userID: entry.userID, expiresAt: expiry, issue: issue)
     }
     guard let latest = signIns.max(by: { ($0.expiresAt ?? .distantPast) < ($1.expiresAt ?? .distantPast) }) else {
       throw UsageError.grokNotSignedIn
     }
     return latest
+  }
+
+  /// A short digest of `value`: enough to tell that it changed, not enough to use.
+  private static func fingerprint(of value: String) -> String {
+    SHA256.hash(data: Data(value.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
   }
 
   /// Whether the token is still good at `now`, with a minute to spare for the request it is sent with. One whose
@@ -140,16 +146,13 @@ struct GrokUsageProvider: UsageProviding {
     [home.appendingPathComponent(".grok/bin/grok")] + binDirectories.map { $0.appendingPathComponent("grok") }
   }
 
-  /// Changes with every issue of the token, which is every renewal as well as every sign-in.
-  func credentialFingerprint() async -> String? { (try? GrokSignIn.read(home: home))?.issue ?? "none" }
-
-  /// A missing sign-in is a problem, and so is an expired token Grok Build has already failed to renew; one it has
-  /// not yet tried is not, since a fetch has Grok Build renew it.
-  func credentialProblem() async -> UsageError? {
-    do {
-      let signIn = try GrokSignIn.read(home: home)
-      return !signIn.isCurrent(at: Date()) && heldStart(for: signIn)?.isMissingSignIn == true ? .grokNotSignedIn : nil
-    } catch let error as UsageError { return error } catch { return .grokNotSignedIn }
+  /// The fingerprint changes with every issue of the token, which is every renewal as well as every sign-in. A missing
+  /// sign-in is a problem, and so is an expired token Grok Build has already failed to renew; one it has not yet tried is
+  /// not, since a fetch has Grok Build renew it.
+  func signInState() async -> SignInState? {
+    guard let signIn = try? GrokSignIn.read(home: home) else { return SignInState(fingerprint: "none", problem: .grokNotSignedIn) }
+    let renewalFailed = !signIn.isCurrent(at: Date()) && heldStart(for: signIn)?.isMissingSignIn == true
+    return SignInState(fingerprint: signIn.issue, problem: renewalFailed ? .grokNotSignedIn : nil)
   }
 
   /// A token the endpoint refuses before it expires is not renewed by starting Grok Build, which renews only one that
@@ -359,5 +362,21 @@ struct GrokUsageProvider: UsageProviding {
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime]
     return formatter.date(from: string)
+  }
+}
+
+/// Reads a `Retry-After` header.
+enum RetryAfter {
+  /// `Retry-After` is either a number of seconds or an HTTP-date; parsing only the former
+  /// silently dropped the server's guidance and let us retry far too soon.
+  static func seconds(_ header: String?) -> TimeInterval? {
+    guard let header = header?.trimmingCharacters(in: .whitespaces), !header.isEmpty else { return nil }
+    if let seconds = TimeInterval(header) { return max(seconds, 0) }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "GMT")
+    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+    guard let date = formatter.date(from: header) else { return nil }
+    return max(date.timeIntervalSinceNow, 0)
   }
 }

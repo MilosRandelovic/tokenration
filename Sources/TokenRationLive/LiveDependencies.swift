@@ -29,7 +29,7 @@ package enum LiveDependencies {
         roots: .standard(home: home), loginShell: CodexBinary.userLoginShell(environment: ProcessInfo.processInfo.environment),
         defaults: .standard, session: session, log: { Log.write($0) }, published: UsageStateStore.read(from: stateFile),
         publish: { try UsageStateStore.write($0, to: stateFile) }, makeNetworkMonitor: { SystemNetworkMonitor() },
-        notifier: SystemUpdateNotifier(), version: version, keychainTool: URL(fileURLWithPath: "/usr/bin/security")))
+        notifier: SystemUpdateNotifier(), version: version, openFile: { NSWorkspace.shared.open($0) }))
   }
 
   package static func runMCP() {

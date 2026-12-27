@@ -2,12 +2,14 @@ import Foundation
 import UsageState
 
 /// What the app reaches on this Mac, given to it whole: `TokenRationLive` builds the real ones and a test builds its
-/// own, so this library builds none of the user's home, preferences, log, published reading, Keychain,
-/// notifications, network, network path or codex itself, though it holds helpers that name real ones, such as
-/// `CodexBinary.Roots.standard(home:)` and `URLSession.makeUncached()`, which `TokenRationLive` calls.
+/// own, so this library builds none of the user's home, preferences, log, published reading, notifications, network,
+/// network path or codex itself, though it holds helpers that name real ones, such as
+/// `CodexBinary.Roots.standard(home:)` and `URLSession.makeUncached()`, which `TokenRationLive` calls. Nor does it open
+/// a file in another app itself: `openFile`, which it is given, does.
 package struct AppDependencies {
   /// Where the providers look on this Mac: the home that holds each provider's sign-in and Grok's `.grok`, and where
-  /// codex and `grok` are installed. Codex's resolver is built from the same value, so the two cannot disagree.
+  /// codex, `claude` and `grok` are installed. Codex's and Claude's resolvers are built from the same value, so they cannot
+  /// disagree with it.
   let roots: CodexBinary.Roots
   /// Where every model persists its state.
   let defaults: UserDefaults
@@ -27,15 +29,17 @@ package struct AppDependencies {
   let version: String?
   /// Finds codex, shared by detection and every fetch: built once, here, from `roots`, the login shell given and `log`.
   let codexResolver: CodexBinary.Resolver
-  /// The tool the Keychain is read through.
-  let keychainTool: URL
+  /// Finds `claude`, shared and built the same way.
+  let claudeResolver: ClaudeCode.Resolver
+  /// Opens a file as Finder would: Claude Code's sign-in, in Terminal.
+  let openFile: @MainActor @Sendable (_ file: URL) -> Bool
 
   package init(
     roots: CodexBinary.Roots, loginShell: URL, defaults: UserDefaults, session: URLSession,
     log: @escaping @Sendable (_ message: String) -> Void, published: UsageState?,
     publish: @escaping @Sendable (_ state: UsageState) throws -> Void,
     makeNetworkMonitor: @escaping @MainActor @Sendable () -> any NetworkMonitoring, notifier: any UpdateNotifying, version: String?,
-    keychainTool: URL
+    openFile: @escaping @MainActor @Sendable (_ file: URL) -> Bool
   ) {
     self.roots = roots
     self.defaults = defaults
@@ -47,7 +51,8 @@ package struct AppDependencies {
     self.notifier = notifier
     self.version = version
     codexResolver = CodexBinary.Resolver(roots: roots, loginShell: loginShell, log: log)
-    self.keychainTool = keychainTool
+    claudeResolver = ClaudeCode.Resolver(roots: roots, loginShell: loginShell, log: log)
+    self.openFile = openFile
   }
 }
 
