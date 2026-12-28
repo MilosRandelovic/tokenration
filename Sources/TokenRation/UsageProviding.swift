@@ -8,35 +8,52 @@ protocol UsageProviding: Sendable {
   /// A reading with at least one metric; an answer with nothing to show throws `UsageError.badResponse`.
   func fetch() async throws -> UsageSnapshot
 
-  /// A marker for the credentials this provider would use right now — enough to notice they
-  /// were replaced, never enough to authenticate with. When credentials are rejected, this is
-  /// what a held-off model watches: a new value means the rejection may already be resolved.
-  /// `nil` for providers with nothing to fingerprint, which simply never gets an early retry.
-  func credentialFingerprint() async -> String?
+  /// The sign-in this provider would use right now, asked of whatever holds it rather than inferred from the last
+  /// attempt. A relaunch restores the backoff but not the reason for it, and this is checkable rather than remembered,
+  /// so it is also correct the moment a sign-in is made while the app is still held off. No usage request is made.
+  /// `nil` when it cannot be told, or for a provider whose sign-in is not asked about.
+  func signInState() async -> SignInState?
 
-  /// What is wrong with the credentials this provider needs *right now*, asked of the credential
-  /// store rather than inferred from the last attempt, and nil when nothing is. A relaunch restores
-  /// the backoff but not the reason for it, and this is checkable rather than remembered — so it is
-  /// also correct the moment credentials are fixed while the app is still held off. Reporting the
-  /// error rather than a flag lets the panel say which of the two it is.
-  func credentialProblem() async -> UsageError?
+  /// Starts the provider's own sign-in for the user, and returns once it is on screen rather than once it is done. nil for
+  /// a provider that has none to start.
+  var startSignIn: (@Sendable () async throws -> Void)? { get }
+}
+
+/// What a provider's sign-in looks like at one moment.
+struct SignInState: Sendable {
+  /// A marker for the sign-in: enough to notice it was replaced, never enough to authenticate with. When a sign-in is
+  /// refused, this is what a held-off model watches: a new value means the refusal may already be resolved.
+  let fingerprint: String
+  /// What is wrong with the sign-in, and nil when nothing is. Reporting the error rather than a flag gives the panel its
+  /// words.
+  let problem: UsageError?
+  /// When the sign-in ends, whatever it is used for until then; nil when no date is known.
+  var ends: Date? = nil
 }
 
 extension UsageProviding {
-  func credentialFingerprint() async -> String? { nil }
-  /// A provider holding no credentials of its own never reports a problem: Codex defers to its
-  /// own CLI, which is signed in or not without this app's involvement.
-  func credentialProblem() async -> UsageError? { nil }
+  /// For a provider whose sign-in TokenRation does not ask about: it does not ask Codex's CLI, and a missing sign-in there
+  /// shows as a failed fetch.
+  func signInState() async -> SignInState? { nil }
+  var startSignIn: (@Sendable () async throws -> Void)? { nil }
 }
 
 /// Every provider's failures, phrased for the UI. A case worded for one provider is used by that
 /// provider only.
 enum UsageError: LocalizedError {
-  /// Claude's credential is missing. The wording names Claude Code, so another provider reports
-  /// its own failures through its own case rather than borrowing this one.
+  /// Claude Code has no sign-in, one that has ended, or one with no plan behind it, such as an API key. The wording names
+  /// Claude Code, so another provider reports its own failures through its own case rather than borrowing this one.
   case notSignedIn
-  /// Claude's session has expired. Worded for Claude Code, like `notSignedIn`.
-  case sessionExpired
+  /// Claude Code could not be found or started, or ended without answering. Like `codexUnavailable`, nothing the user signs in to fixes it.
+  case claudeUnavailable
+  /// Claude Code does not know the request for usage, which it does not document: it is too old to, or a newer one has
+  /// dropped it.
+  case claudeUnsupported
+  /// Claude Code answered, but had no current usage to give: it was offline, refused, or its sign-in ended ahead of the
+  /// date it gives.
+  case claudeNoReading
+  /// macOS did not open the file that signs in to Claude Code, so no Terminal window came up.
+  case signInNotOpened
   case rateLimited(retryAfter: TimeInterval?)
   case requestFailed(Int)
   case badResponse
@@ -51,7 +68,7 @@ enum UsageError: LocalizedError {
   case grokUnavailable
 
   /// Whether this says the provider has no usable sign-in, which only the user signing in fixes: such an error raises
-  /// the sign-in warning and waits on the sign-in backoff, and is the one kind a changed credential cuts short.
+  /// the sign-in warning and waits on the sign-in backoff.
   var isMissingSignIn: Bool {
     switch self {
     case .notSignedIn, .grokNotSignedIn: true
@@ -59,10 +76,21 @@ enum UsageError: LocalizedError {
     }
   }
 
+  /// Whether a new sign-in may be what this failure needs, so that one made since ends the wait after it.
+  var mayNeedSignIn: Bool {
+    switch self {
+    case .claudeNoReading: true
+    default: isMissingSignIn
+    }
+  }
+
   var errorDescription: String? {
     switch self {
     case .notSignedIn: "Not signed in to Claude Code."
-    case .sessionExpired: "Session expired — open Claude Code to refresh."
+    case .claudeUnavailable: "Couldn't find or start Claude Code."
+    case .claudeUnsupported: "This Claude Code can't report usage. Update Claude Code or TokenRation."
+    case .claudeNoReading: "Claude Code couldn't get your usage."
+    case .signInNotOpened: "Couldn't open Claude Code's sign-in in Terminal."
     case .rateLimited: "Rate-limited; retrying soon."
     case .requestFailed(let code): "Usage request failed (HTTP \(code))."
     case .badResponse: "Couldn't read the usage response."

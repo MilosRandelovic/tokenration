@@ -39,6 +39,23 @@ final class CodexExchangeTests: XCTestCase {
     XCTAssertEqual(logged.value, [], "a child the watchdog ended did not exit before answering on its own")
   }
 
+  /// A child given time to end by itself is terminated all the same once that time has passed.
+  func testChildThatOutstaysItsGraceIsTerminated() async throws {
+    let fixture = try HangingFixture()
+    addTeardownBlock {
+      fixture.killSurvivors()
+      fixture.cleanUp()
+    }
+    let request = RPCRequest(
+      label: "fixture", arguments: [], environment: [:], question: .query("{}"), exitGrace: 3, unavailable: .badResponse,
+      rejection: { _ in .badResponse })
+    let exchange = RPCExchange<CodexUsageProvider.RateLimitsResult>(
+      binary: fixture.url.path, request: request, searchPath: nil, log: discardLog, beforeLaunch: nil)
+    _ = try? await exchange.run(timeout: 0.5)
+    XCTAssertGreaterThan(fixture.liveProcessCount(), 0, "still inside its grace")
+    XCTAssertEqual(fixture.waitForExit(), 0, "terminated once the grace has passed")
+  }
+
   /// A codex that ends before answering has its exit logged: a launcher whose interpreter is missing exits
   /// 127, and without this line the log would say only that the response could not be read.
   func testExitBeforeAnsweringIsLogged() async throws {

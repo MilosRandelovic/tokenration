@@ -130,22 +130,23 @@ final class GrokUsageProviderTests: XCTestCase {
 
   /// No sign-in is a sign-in problem, reported before any fetch; an expired token is not one, since a fetch has Grok
   /// Build renew it. The fingerprint follows the token, so a renewal or a sign-in ends a sign-in hold.
-  func testMissingSignInIsTheOnlyCredentialProblem() async throws {
+  func testMissingSignInIsTheOnlySignInProblem() async throws {
     let grok = provider(answering: unasked)
-    let missing = await grok.credentialProblem()
+    let missing = await grok.signInState()?.problem
     if case .grokNotSignedIn? = missing {} else { XCTFail("expected grokNotSignedIn, got \(String(describing: missing))") }
-    let none = await grok.credentialFingerprint()
+    let none = await grok.signInState()?.fingerprint
     do {
       _ = try await grok.fetch()
       XCTFail("no sign-in must not return a reading")
     } catch UsageError.grokNotSignedIn {} catch { XCTFail("expected grokNotSignedIn, got \(error)") }
 
     try signIn(key: "first", expiresIn: -60)
-    let expired = await grok.credentialProblem()
+    let expired = await grok.signInState()?.problem
     XCTAssertNil(expired)
-    let first = await grok.credentialFingerprint()
+    let first = await grok.signInState()?.fingerprint
+    XCTAssertFalse(try XCTUnwrap(first).contains("first"), "it is kept in the user's defaults, so it must not hold the token")
     try signIn(key: "renewed", expiresIn: 3600)
-    let renewed = await grok.credentialFingerprint()
+    let renewed = await grok.signInState()?.fingerprint
     XCTAssertNotEqual(first, none)
     XCTAssertNotEqual(renewed, first)
   }
@@ -177,16 +178,32 @@ final class GrokUsageProviderTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: calls.path), "Grok Build must not be started")
   }
 
-  /// A rate limit carries the server's `Retry-After`, which the backoff takes as a hard lower bound, and starts no
-  /// Grok Build: only a refused token is one to renew.
+  /// A rate limit carries the server's `Retry-After`, in seconds or as an HTTP date, which the backoff takes as a hard
+  /// lower bound; without one, or with one that is neither, it carries none. It starts no Grok Build: only a refused token
+  /// is one to renew.
   func testRateLimitCarriesRetryAfter() async throws {
     try signIn(expiresIn: 3600)
     let calls = try grokBuild(answering: reply(unusedWeek))
-    do {
-      _ = try await provider(answering: StubURLProtocol.respond(429, headers: ["Retry-After": "120"])).fetch()
-      XCTFail("a rate limit must not return a reading")
-    } catch UsageError.rateLimited(let retryAfter) { XCTAssertEqual(retryAfter, 120) } catch {
-      XCTFail("expected rateLimited, got \(error)")
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "GMT")
+    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+    let inNinetySeconds = formatter.string(from: Date().addingTimeInterval(90))
+    let cases: [(name: String, headers: [String: String], expected: ClosedRange<TimeInterval>?)] = [
+      ("in seconds", ["Retry-After": "120"], 120...120), ("as an HTTP date", ["Retry-After": inNinetySeconds], 85...90),
+      ("absent", [:], nil), ("neither seconds nor a date", ["Retry-After": "soon"], nil),
+    ]
+    for testCase in cases {
+      do {
+        _ = try await provider(answering: StubURLProtocol.respond(429, headers: testCase.headers)).fetch()
+        XCTFail("\(testCase.name): a rate limit must not return a reading")
+      } catch UsageError.rateLimited(let retryAfter) {
+        if let expected = testCase.expected {
+          XCTAssertTrue(retryAfter.map(expected.contains) == true, "\(testCase.name): \(String(describing: retryAfter))")
+        } else {
+          XCTAssertNil(retryAfter, testCase.name)
+        }
+      } catch { XCTFail("\(testCase.name): expected rateLimited, got \(error)") }
     }
     XCTAssertFalse(FileManager.default.fileExists(atPath: calls.path))
   }
@@ -267,7 +284,7 @@ final class GrokUsageProviderTests: XCTestCase {
       } catch UsageError.grokNotSignedIn {} catch { XCTFail("expected grokNotSignedIn, got \(error)") }
     }
     XCTAssertEqual(try String(contentsOf: calls, encoding: .utf8).split(separator: "\n").count, 1, "started once")
-    let problem = await grok.credentialProblem()
+    let problem = await grok.signInState()?.problem
     if case .grokNotSignedIn? = problem {} else { XCTFail("expected grokNotSignedIn, got \(String(describing: problem))") }
 
     // The same token issued again with a later expiry is a new issue, as Grok itself tells them apart.
@@ -290,7 +307,7 @@ final class GrokUsageProviderTests: XCTestCase {
       } catch UsageError.badResponse {} catch { XCTFail("expected badResponse, got \(error)") }
     }
     XCTAssertEqual(try String(contentsOf: calls, encoding: .utf8).split(separator: "\n").count, 1, "started once")
-    let problem = await grok.credentialProblem()
+    let problem = await grok.signInState()?.problem
     XCTAssertNil(problem, "a failure that is not the sign-in's is no sign-in problem")
   }
 

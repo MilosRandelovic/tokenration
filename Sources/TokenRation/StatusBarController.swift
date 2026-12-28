@@ -167,9 +167,9 @@ private struct PanelRoot: View {
     layoutPanel()
     panel.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
-    // Credentials can have been replaced since the last attempt, which may be a quarter of an
-    // hour ago; re-reading them here is what clears the warning glyph and re-enables refresh.
-    Task { await providers.refreshCredentialStates() }
+    // The sign-in can have been replaced since the last attempt, which may be a quarter of an
+    // hour ago; re-reading it here is what clears the warning glyph and re-enables refresh.
+    Task { await providers.refreshSignInStates() }
     // Background polling is slow by design; top up when the panel is opened — but only if
     // the reading is stale, so opening it repeatedly can't spam the endpoint.
     if let model = providers.selectedModel, model.isStale() { Task { await model.refresh(trigger: "panel opened") } }
@@ -296,7 +296,7 @@ private struct PanelRoot: View {
   private func segment(id: String, namingProvider: Bool) -> NSImage {
     let metric = providers.metric(id: id)
     let provider = metric?.provider ?? Provider.owning(metricID: id)
-    // A provider whose credentials have lapsed shows a warning in place of its glyph: every one of its rows is stale
+    // A provider whose sign-in has lapsed shows a warning in place of its glyph: every one of its rows is stale
     // for the same reason, and unlike a throttle it is something only you can clear.
     let needsSignIn = provider.map { providers.model(for: $0)?.needsSignIn == true } ?? false
     let glyph = needsSignIn ? "exclamationmark.triangle.fill" : (metric?.symbolName ?? DisplayMetric.symbolName(for: id))

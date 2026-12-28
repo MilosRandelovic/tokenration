@@ -228,8 +228,9 @@ final class CodexBinaryTests: XCTestCase {
     let root = try makeRoot()
     let fixture = try makeMarkerShell(under: root)
     XCTAssertEqual(
-      CodexBinary.loginShellLookup(shell: fixture.shell, deadline: 5, outputDirectory: lookupOutput, log: { _ in }), fixture.answer)
-    XCTAssertEqual(try String(contentsOf: fixture.marker, encoding: .utf8), "[-lc][\(CodexBinary.loginShellCommand)]")
+      CodexBinary.loginShellLookup(for: "codex", shell: fixture.shell, deadline: 5, outputDirectory: lookupOutput, log: { _ in }),
+      fixture.answer)
+    XCTAssertEqual(try String(contentsOf: fixture.marker, encoding: .utf8), "[-lc][\(CodexBinary.loginShellCommand(for: "codex"))]")
   }
 
   /// The command itself, run where a profile leaves it: after output with no trailing newline, on the
@@ -252,14 +253,16 @@ final class CodexBinaryTests: XCTestCase {
         script: "#!/bin/sh\nprintf 'Welcome back'\nexec \(testCase.shell) \"PATH='\(profileBin.path)'; $2\"\n")
       let codex = try makeExecutable("profile bin/codex", under: root)
       XCTAssertEqual(
-        CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { _ in }), codex,
-        testCase.name)
+        CodexBinary.loginShellLookup(
+          for: "codex", shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { _ in }), codex, testCase.name
+      )
 
       try FileManager.default.removeItem(atPath: codex)
       let logged = Box<[String]>([])
       XCTAssertNil(
         CodexBinary.loginShellLookup(
-          shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }), testCase.name)
+          for: "codex", shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }),
+        testCase.name)
       XCTAssertEqual(logged.value.count, 1, "\(testCase.name): \(logged.value)")
       XCTAssertTrue(logged.value.first?.contains("found no codex on its PATH") == true, "\(testCase.name): \(logged.value)")
     }
@@ -277,7 +280,7 @@ final class CodexBinaryTests: XCTestCase {
     let logged = Box<[String]>([])
     XCTAssertNil(
       CodexBinary.loginShellLookup(
-        shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }))
+        for: "codex", shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }))
     XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
     XCTAssertTrue(logged.value.first?.contains("found no codex on its PATH") == true, "logged: \(logged.value)")
   }
@@ -285,8 +288,8 @@ final class CodexBinaryTests: XCTestCase {
   /// The command uses no command substitution, as 1.0.4's did not, so a login shell that cannot parse
   /// `$(…)` or backticks can still answer.
   func testCommandUsesNoCommandSubstitution() {
-    XCTAssertFalse(CodexBinary.loginShellCommand.contains("$("), CodexBinary.loginShellCommand)
-    XCTAssertFalse(CodexBinary.loginShellCommand.contains("`"), CodexBinary.loginShellCommand)
+    XCTAssertFalse(CodexBinary.loginShellCommand(for: "codex").contains("$("), CodexBinary.loginShellCommand(for: "codex"))
+    XCTAssertFalse(CodexBinary.loginShellCommand(for: "codex").contains("`"), CodexBinary.loginShellCommand(for: "codex"))
   }
 
   /// Whatever a profile prints cannot be mistaken for the answer or hide it: lines around it, a prefixed
@@ -308,8 +311,9 @@ final class CodexBinaryTests: XCTestCase {
     for testCase in cases {
       let shell = try makeExecutable("chatty-shell-\(UUID().uuidString)", under: root, script: testCase.script)
       XCTAssertEqual(
-        CodexBinary.loginShellLookup(shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: outputDirectory, log: { _ in }),
-        answer, testCase.name)
+        CodexBinary.loginShellLookup(
+          for: "codex", shell: URL(fileURLWithPath: shell), deadline: 5, outputDirectory: outputDirectory, log: { _ in }), answer,
+        testCase.name)
     }
     XCTAssertEqual(
       try FileManager.default.contentsOfDirectory(atPath: outputDirectory.path), [], "each lookup removes the file its shell wrote to")
@@ -329,7 +333,7 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(
       returns(within: 3) {
         found.value = CodexBinary.loginShellLookup(
-          shell: fixture.url, deadline: 0.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
+          for: "codex", shell: fixture.url, deadline: 0.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       }, "a shell that never answers must be given up on, not waited out")
     XCTAssertNil(found.value)
     XCTAssertEqual(fixture.liveProcessCount(), 0, "the abandoned shell must be terminated and reaped")
@@ -353,7 +357,7 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(
       returns(within: 5) {
         found.value = CodexBinary.loginShellLookup(
-          shell: fixture.url, deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
+          for: "codex", shell: fixture.url, deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       }, "the deadline plus a termination grace per signal, with slack")
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the shell must have been running with its trap set")
     XCTAssertNil(found.value)
@@ -381,7 +385,7 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(
       returns(within: 5) {
         _ = CodexBinary.loginShellLookup(
-          shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
+          for: "codex", shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running with its trap set")
     XCTAssertEqual(command.waitForExit(), 0, "the command the shell was stuck in must be killed with it")
@@ -407,7 +411,7 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(
       returns(within: 4) {
         _ = CodexBinary.loginShellLookup(
-          shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
+          for: "codex", shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running, or its end proves nothing")
     XCTAssertEqual(command.waitForExit(), 0, "the command the profile was stuck in must end with the shell")
@@ -466,7 +470,7 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(
       returns(within: 4) {
         found.value = CodexBinary.loginShellLookup(
-          shell: URL(fileURLWithPath: shell), deadline: 2, outputDirectory: lookupOutput, log: { _ in })
+          for: "codex", shell: URL(fileURLWithPath: shell), deadline: 2, outputDirectory: lookupOutput, log: { _ in })
       }, "the lookup must return")
     XCTAssertEqual(found.value, answer, "a profile that reads stdin must get end-of-file, not wait for the deadline")
   }
@@ -487,7 +491,7 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(
       returns(within: 5) {
         _ = CodexBinary.loginShellLookup(
-          shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
+          for: "codex", shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running with its trap set")
     XCTAssertEqual(command.waitForExit(), 0, "a command that ignored SIGTERM must still end with the group")
@@ -513,7 +517,7 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(
       returns(within: 5) {
         _ = CodexBinary.loginShellLookup(
-          shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
+          for: "codex", shell: URL(fileURLWithPath: shell), deadline: 1.5, outputDirectory: lookupOutput, log: { logged.value.append($0) })
       })
     XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "the command must have been running with its trap set")
     XCTAssertEqual(command.waitForExit(), 0)
@@ -555,7 +559,7 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(
       returns(within: 2) {
         found.value = CodexBinary.loginShellLookup(
-          shell: URL(fileURLWithPath: shell), deadline: 4, outputDirectory: lookupOutput, log: { _ in })
+          for: "codex", shell: URL(fileURLWithPath: shell), deadline: 4, outputDirectory: lookupOutput, log: { _ in })
       }, "the lookup must return when the shell exits, not when its output closes")
     XCTAssertGreaterThan(
       holder.liveProcessCount(), 0, "the holder must still hold the output when the lookup returns, or this proves nothing")
@@ -574,7 +578,7 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertTrue(
       returns(within: 2) {
         found.value = CodexBinary.loginShellLookup(
-          shell: URL(fileURLWithPath: shell), deadline: 4, outputDirectory: lookupOutput, log: { _ in })
+          for: "codex", shell: URL(fileURLWithPath: shell), deadline: 4, outputDirectory: lookupOutput, log: { _ in })
       }, "a profile's stderr must never hold the lookup up")
     XCTAssertEqual(found.value, answer)
   }
@@ -606,8 +610,8 @@ final class CodexBinaryTests: XCTestCase {
         ?? root.appendingPathComponent("no-such-shell")
       let logged = Box<[String]>([])
       XCTAssertNil(
-        CodexBinary.loginShellLookup(shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }),
-        testCase.name)
+        CodexBinary.loginShellLookup(
+          for: "codex", shell: shell, deadline: 5, outputDirectory: lookupOutput, log: { logged.value.append($0) }), testCase.name)
       XCTAssertEqual(logged.value.count, 1, testCase.name)
       XCTAssertTrue(logged.value.first?.contains(testCase.logged) == true, "\(testCase.name): \(logged.value)")
     }
@@ -808,11 +812,10 @@ final class CodexBinaryTests: XCTestCase {
     XCTAssertEqual(logged.value.map { $0.contains("no replacement found") }, [false, false, true, false], "the miss once: \(logged.value)")
   }
 
-  /// Detection reports each provider set up: Claude by Claude Code's `.claude` directory under the home it
-  /// is given, Codex by the provider's own check, its credentials under its resolver's roots, after which
-  /// the search may ask the login shell. The two homes differ, so a check that looked in the other's would
-  /// fail. Grok needs both its sign-in and a `grok` to run, so neither alone shows it, except that its sign-in alone
-  /// does when nothing else is set up.
+  /// Detection reports each provider set up: Claude by Claude Code's `.claude` directory and Codex by its credentials, each
+  /// under its own resolver's roots, after which the search for its CLI may ask the login shell. The homes differ, so a
+  /// check that looked in another's would fail. Grok needs both its sign-in and a `grok` to run, so neither alone shows
+  /// it, except that its sign-in alone does when nothing else is set up.
   func testDetectionReportsEachProviderSetUp() async throws {
     let root = try makeRoot()
     let home = root.appendingPathComponent("claude-home")
@@ -821,38 +824,47 @@ final class CodexBinaryTests: XCTestCase {
     let fixture = try makeMarkerShell(under: root)
     let logged = Box<[String]>([])
     let codex = CodexUsageProvider(binaryResolver: resolver(roots: roots(under: root), shell: fixture.shell, logged: logged))
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [], "nothing set up")
+    let claudeResolver = ClaudeCode.Resolver(
+      roots: CodexBinary.Roots(applications: root, home: home, binDirectories: []), loginShell: URL(fileURLWithPath: "/usr/bin/false"),
+      log: discardLog)
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [],
+      "nothing set up")
     await codex.binaryResolver.detectionFinished()
     XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.marker.path), "without Codex's credentials the shell is never asked")
 
     try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.claude])
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.claude])
 
     try makeCredentials(under: root)
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.claude, .codex])
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.claude, .codex])
     await codex.binaryResolver.detectionFinished()
     XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.marker.path), "with Codex's credentials the shell is asked")
     XCTAssertEqual(logged.value.count, 1, "logged: \(logged.value)")
     XCTAssertTrue(logged.value.first?.contains(fixture.answer) == true, "found through the login shell: \(logged.value)")
 
     try FileManager.default.removeItem(at: claude)
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex])
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.codex])
 
     _ = try makeExecutable("grok-homebrew/grok", under: root)
     XCTAssertEqual(
-      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex],
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.codex],
       "a Grok Build that is not signed in")
     try FileManager.default.createDirectory(at: home.appendingPathComponent(".grok"), withIntermediateDirectories: true)
     try Data("{}".utf8).write(to: GrokSignIn.file(home: home))
-    XCTAssertEqual(Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex, .grok])
+    XCTAssertEqual(
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.codex, .grok])
 
     try FileManager.default.removeItem(at: homebrew)
     XCTAssertEqual(
-      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.codex],
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.codex],
       "a sign-in an uninstalled Grok Build left behind")
     try FileManager.default.removeItem(at: root.appendingPathComponent("home/.codex/auth.json"))
     XCTAssertEqual(
-      Provider.detectAll(home: home, binDirectories: [homebrew], codex: codex, log: discardLog), [.grok],
+      Provider.detectAll(home: home, binDirectories: [homebrew], claude: claudeResolver, codex: codex, log: discardLog), [.grok],
       "with nothing else set up, a sign-in alone shows Grok")
   }
 

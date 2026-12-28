@@ -15,25 +15,30 @@ enum Provider: String, CaseIterable, Sendable {
     }
   }
 
-  /// The launch's one detection: the providers to show at launch, in a stable order. Grok needs its sign-in and a
-  /// `grok` to run, except that a sign-in alone counts when nothing else is detected: rather than fall back to Claude, the
-  /// panel then shows Grok's usage while its token is current and names the missing CLI only once the token has expired.
-  /// Codex counts whenever its credentials exist; the app hides it later if the search finds no codex (see
-  /// `CodexUsageProvider.detectSignIn()`). `ProvidersModel.hide(_:)` applies the same rule at that later moment: a
-  /// signed-in provider without its CLI is shown only when nothing else is. Filesystem checks: when Codex's
-  /// credentials exist, Codex's check also starts a search for codex in the background, which may ask the login
-  /// shell, within the bound that `CodexBinary.loginShellDeadline` documents, because codex on a `PATH` only a
-  /// shell profile sets is findable no other way. Asking runs the user's login profile, so this runs once,
-  /// where the app is wired together. Never itself prompts for Keychain access.
+  /// The launch's one detection: the providers to show at launch, in a stable order. Claude counts whenever Claude Code's
+  /// `.claude` directory exists and Codex whenever its credentials do; the app hides either later if the search for its
+  /// CLI finds none (see `ClaudeCode.Resolver.detectSetUp()` and `CodexUsageProvider.detectSignIn()`). Grok needs its
+  /// sign-in and a `grok` to run, except that a sign-in alone counts when nothing else is detected: rather than fall back
+  /// to Claude, the panel then shows Grok's usage while its token is current and names the missing CLI only once the token
+  /// has expired. `ProvidersModel.hide(_:)` applies the same rule at that later moment: a provider without its CLI is
+  /// shown only when nothing else is.
+  ///
+  /// These are filesystem checks, but Claude's and Codex's also start a search in the background, which may ask the login
+  /// shell, each once and within the bound that `CodexBinary.loginShellDeadline` documents, because a CLI on a `PATH` only
+  /// a shell profile sets is findable no other way. Asking runs the user's login profile, so detection runs once, where
+  /// the app is wired together.
   /// - Parameters:
-  ///   - home: Where the Claude check looks for Claude Code's `.claude` directory and the Grok check for Grok Build:
-  ///     the roots' home in the app, a fixture in tests.
+  ///   - home: Where the Grok check looks for Grok Build: the roots' home in the app, a fixture in tests.
   ///   - binDirectories: Where Homebrew may have linked `grok`: the roots' bin directories in the app.
+  ///   - claude: Runs Claude's check, `detectSetUp()`: `AppDependencies.claudeResolver` in the app, the resolver every
+  ///     fetch uses.
   ///   - codex: Runs Codex's check, `detectSignIn()`: in the app, a provider on `AppDependencies.codexResolver`, the
   ///     resolver every fetch uses.
-  ///   - log: Records where `grok` was looked for when Grok is signed in without one: the app's log.
+  ///   - log: Records where `grok` was looked for when it is signed in to but missing: the app's log.
   /// - Returns: The providers detected, empty when none is.
-  static func detectAll(home: URL, binDirectories: [URL], codex: CodexUsageProvider, log: (_ message: String) -> Void) -> [Provider] {
+  static func detectAll(
+    home: URL, binDirectories: [URL], claude: ClaudeCode.Resolver, codex: CodexUsageProvider, log: (_ message: String) -> Void
+  ) -> [Provider] {
     let grokIsSignedIn = GrokUsageProvider.isSignedIn(home: home)
     let grok = GrokUsageProvider.installedBinary(home: home, binDirectories: binDirectories)
     if grokIsSignedIn, grok == nil {
@@ -42,10 +47,7 @@ enum Provider: String, CaseIterable, Sendable {
     }
     let detected = allCases.filter { provider in
       switch provider {
-      case .claude:
-        // Claude Code's config directory; the token itself lives in the Keychain, which we
-        // deliberately don't touch until an actual fetch.
-        FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude").path)
+      case .claude: claude.detectSetUp()
       case .codex: codex.detectSignIn()
       case .grok: grokIsSignedIn && grok != nil
       }

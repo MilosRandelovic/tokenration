@@ -169,7 +169,7 @@ import os
           outcome: {
             guard provider == .claude else { throw UsageError.badResponse }
             return snapshot("claude:fetched")
-          }, credentialFault: provider == .codex ? .notSignedIn : nil)
+          }, signIn: Box(SignInState(fingerprint: "stub", problem: provider == .codex ? .notSignedIn : nil)))
       }, makeNetworkMonitor: { StubNetwork() }, defaults: makeDefaults(), log: log, publish: { _ in })
   }
 
@@ -191,12 +191,12 @@ import os
     XCTAssertFalse(single.showsTabs, "one provider needs no tabs")
   }
 
-  /// Starting runs every provider's poll loop, which fetches at once, and stopping ends each; a credential check
+  /// Starting runs every provider's poll loop, which fetches at once, and stopping ends each; a sign-in check
   /// reaches every provider, so Codex's missing sign-in shows without a fetch.
   func testLifecycleReachesEveryProvider() async throws {
     let logged = Box<[String]>([])
     let model = claudeAndFailingCodex(log: { logged.value.append($0) })
-    await model.refreshCredentialStates()
+    await model.refreshSignInStates()
     XCTAssertEqual(model.model(for: .codex)?.needsSignIn, true)
     XCTAssertEqual(model.model(for: .claude)?.needsSignIn, false)
 
@@ -217,14 +217,12 @@ import os
         under: FileManager.default.temporaryDirectory.appendingPathComponent("tokenration-dependencies-\(UUID().uuidString)")))
   }
 
-  /// The app's Claude provider asks the network through the app's session and reads the Keychain through its tool.
-  func testProvidersModelBuildsClaudeOnTheSessionAndTheKeychainTool() throws {
+  /// As `testProvidersModelBuildsCodexOnTheSharedResolver` checks for Codex, the fetches the app builds use the resolver
+  /// detection used.
+  func testProvidersModelBuildsClaudeOnTheSharedResolver() throws {
     let dependencies = dependencies()
     let claude = try XCTUnwrap(ProvidersModel.makeProvider(.claude, dependencies: dependencies) as? ClaudeUsageProvider)
-    XCTAssertTrue(claude.session === dependencies.session)
-    let credentials = try XCTUnwrap(claude.credentials as? KeychainCredentials)
-    XCTAssertEqual(credentials.service, "Claude Code-credentials")
-    XCTAssertEqual(credentials.tool, dependencies.keychainTool)
+    XCTAssertTrue(claude.resolver === dependencies.claudeResolver)
   }
 
   /// The fetches the app builds use the resolver detection used, so a path only the login shell found reaches them.

@@ -26,7 +26,7 @@ import UsageState
 
   /// Stand-ins in tests for each of these:
   /// - Parameters:
-  ///   - providers: What detection found: `Provider.detectAll(home:binDirectories:codex:log:)` in the app.
+  ///   - providers: What detection found: `Provider.detectAll(home:binDirectories:claude:codex:log:)` in the app.
   ///   - published: The reading each model restores: `UsageStateStore.read(from:)` on `LiveDependencies.stateFile`, given through `AppDependencies.published`, in the app.
   ///   - makeProvider: Builds each provider: `makeProvider(_:dependencies:)` in the app.
   ///   - makeNetworkMonitor: Makes each model's network monitor: a new `SystemNetworkMonitor` in the app.
@@ -57,8 +57,8 @@ import UsageState
   }
 
   /// The providers the panel shows for what detection found, and the launch log's line for them. Always
-  /// at least one, so the UI has something coherent to show; Claude, the fallback, simply reports "not
-  /// signed in" when it tries to fetch, and the line says nothing was detected rather than naming it as
+  /// at least one, so the UI has something coherent to show; Claude, the fallback, reports `claudeUnavailable`
+  /// when it tries to fetch with no `claude` installed, and the line says nothing was detected rather than naming it as
   /// detected. `init` takes both from this one result, so it has no second list to log and cannot log the
   /// Claude fallback as if detection had found it. Internal so a test can pin the providers, empty case included.
   static func resolve(detected: [Provider]) -> (available: [Provider], summary: String) {
@@ -68,14 +68,14 @@ import UsageState
 
   /// Drops `provider` from the panel and stops polling it, for one that launch detection showed before it knew that its
   /// CLI is missing. Returns false and changes nothing when no other provider is shown: with nothing to show in its
-  /// place, its own error says more than Claude's sign-in message would. `Provider.detectAll` applies the same rule at
-  /// launch: a signed-in provider without its CLI is shown only when nothing else is.
+  /// place, its own error says more than Claude's `claudeUnavailable` would. `Provider.detectAll` applies the same rule to
+  /// Grok at launch: a provider set up without its CLI is shown only when nothing else is.
   func hide(_ provider: Provider) -> Bool {
     guard available.contains(provider), available.count > 1 else { return false }
     available.removeAll { $0 == provider }
     if selected == provider { selected = available[0] }
     models.removeValue(forKey: provider)?.stop()
-    log("[\(provider.rawValue)] signed in, but its CLI was not found: tab hidden until the next launch")
+    log("[\(provider.rawValue)] set up, but its CLI was not found: tab hidden until the next launch")
     publishState()
     onChange?()
     return true
@@ -114,14 +114,14 @@ import UsageState
     do { try publish(state) } catch { log("failed to publish usage state: \(error.localizedDescription)") }
   }
 
-  /// The app's providers, on what `dependencies` reaches: Claude's on its session and the Keychain through its tool,
-  /// Codex's on its resolver, the one detection used, so a path only the login shell found reaches a fetch, and
+  /// The app's providers, on what `dependencies` reaches: Claude's and Codex's on their
+  /// resolvers, the ones detection used, so a path only the login shell found reaches a fetch, and
   /// Grok's on its session, the `.grok` in its roots' home, and its roots' bin directories, where Homebrew links `grok`.
   nonisolated static func makeProvider(_ provider: Provider, dependencies: AppDependencies) -> any UsageProviding {
     switch provider {
     case .claude:
       ClaudeUsageProvider(
-        session: dependencies.session, credentials: KeychainCredentials(tool: dependencies.keychainTool, log: dependencies.log))
+        resolver: dependencies.claudeResolver, scriptDirectory: FileManager.default.temporaryDirectory, open: dependencies.openFile)
     case .codex: CodexUsageProvider(binaryResolver: dependencies.codexResolver)
     case .grok:
       GrokUsageProvider(
@@ -154,7 +154,7 @@ import UsageState
   /// Refresh every provider (each still subject to its own guards).
   func refreshAll(trigger: String) async { for model in models.values { await model.refresh(trigger: trigger) } }
 
-  /// Re-read every provider's credentials. Cheap — a Keychain read, no request — so it can run
+  /// Re-read every provider's sign-in. Cheap — a file, or a question to its CLI, and no request — so it can run
   /// on a panel open, where a sign-in made since the last attempt should already be visible.
-  func refreshCredentialStates() async { for model in models.values { await model.refreshCredentialState() } }
+  func refreshSignInStates() async { for model in models.values { await model.refreshSignInState() } }
 }
