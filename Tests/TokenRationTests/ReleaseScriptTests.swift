@@ -120,7 +120,9 @@ final class CaskUpdateTests: XCTestCase {
 }
 
 /// `update_tap_cask` in `scripts/common.sh`, run from a copy of common.sh beside a stub `update-cask.sh` that records its
-/// arguments. CI runs the suite with GITHUB_ACTIONS=true, so every case sets or removes GITHUB_ACTIONS and TAP_CASK itself.
+/// arguments. CI runs the suite with GITHUB_ACTIONS=true, so every case sets or removes GITHUB_ACTIONS and TAP_CASK itself, and
+/// sets SHORT_VERSION. `SHORT_VERSION` comes from the environment, as release.yml passes it, so a common.sh that ignored it
+/// fails here.
 final class TapCaskUpdateTests: XCTestCase {
   private let sha = String(repeating: "a", count: 64)
 
@@ -146,14 +148,14 @@ final class TapCaskUpdateTests: XCTestCase {
       try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
       try Data(tapCask.utf8).write(to: file)
     }
-    var environment = ["-u", "GITHUB_ACTIONS", "-u", "TAP_CASK"]
+    var environment = ["-u", "GITHUB_ACTIONS", "-u", "TAP_CASK", "SHORT_VERSION=1.2.2"]
     if actions { environment.append("GITHUB_ACTIONS=true") }
     if tapCaskSet { environment.append("TAP_CASK=\(cask)") }
     let result = try ScriptFixture.run(
       URL(fileURLWithPath: "/usr/bin/env"),
       arguments: environment + [
-        "/bin/bash", "-c", #"set -euo pipefail; cd "$1" || exit 9; shift; source scripts/common.sh; update_tap_cask "$@""#, "bash",
-        checkout.path, "1.2.2", sha,
+        "/bin/bash", "-c", #"set -euo pipefail; cd "$1" || exit 9; shift; source scripts/common.sh; update_tap_cask "$SHORT_VERSION" "$1""#,
+        "bash", checkout.path, sha,
       ], outputIn: directory, named: "update_tap_cask")
     return (result, cask, try? String(contentsOf: calls, encoding: .utf8))
   }
@@ -203,116 +205,6 @@ final class TapCaskUpdateTests: XCTestCase {
       let (result, cask, calls) = try updateTapCask(present: true, actions: actions, tapCaskSet: false, stubFails: true)
       XCTAssertEqual(result.status, 3, "actions: \(actions)")
       XCTAssertEqual(calls, (actions ? "" : "--dry-run ") + "\(cask) 1.2.2 \(sha)\n", "actions: \(actions)")
-    }
-  }
-}
-
-/// `scripts/release-notes.sh`, on changelogs of the tests' own.
-final class ReleaseNotesTests: XCTestCase {
-  private let changelog = """
-    # Changelog
-
-    ## [1.3.0] - 2026-12-11
-
-    - A version whose heading carries more than the version.
-
-    ## [1.2.2]
-
-    - First.
-
-    - Second.
-
-
-    ## [1.2.1]
-
-    - Older.
-
-    """
-
-  private func notes(_ arguments: [String], changelog contents: String? = nil) throws -> (result: ScriptResult, changelog: URL) {
-    let directory = try makeScriptDirectory("release-notes")
-    let file = directory.appendingPathComponent("CHANGELOG.md")
-    try Data((contents ?? changelog).utf8).write(to: file)
-    let result = try ScriptFixture.run(ScriptFixture.script("release-notes.sh"), arguments: arguments + [file.path], outputIn: directory)
-    return (result, file)
-  }
-
-  func testASectionIsPrintedUpToTheNextHeadingWithoutTheBlankLinesAroundIt() throws {
-    let (result, _) = try notes(["1.2.2"])
-    XCTAssertEqual(result.status, 0, result.standardError)
-    XCTAssertEqual(result.standardOutput, "- First.\n\n- Second.\n")
-    XCTAssertEqual(result.standardError, "")
-  }
-
-  func testTheLastSectionRunsToTheEndOfTheChangelog() throws {
-    let (result, _) = try notes(["1.2.1"])
-    XCTAssertEqual(result.status, 0, result.standardError)
-    XCTAssertEqual(result.standardOutput, "- Older.\n")
-  }
-
-  /// A `###` subheading inside a section is part of its notes: only a `## ` heading ends the section.
-  func testASubheadingInsideASectionIsPartOfItsNotes() throws {
-    let (result, _) = try notes(
-      ["1.2.2"], changelog: "# Changelog\n\n## [1.2.2]\n\n- First.\n\n### Fixed\n\n- Second.\n\n## [1.2.1]\n\n- Older.\n")
-    XCTAssertEqual(result.status, 0, result.standardError)
-    XCTAssertEqual(result.standardOutput, "- First.\n\n### Fixed\n\n- Second.\n")
-  }
-
-  /// 1.2.3's heading is absent, and 1.3.0's carries a date after the version: a heading is the version's only when it is the
-  /// whole line, as the changelog writes it.
-  func testAVersionWithNoSectionIsRefused() throws {
-    for version in ["1.2.3", "1.3.0"] {
-      let (result, file) = try notes([version])
-      XCTAssertEqual(result.status, 1, version)
-      XCTAssertEqual(result.standardOutput, "", version)
-      XCTAssertTrue(result.standardError.contains(file.path), "\(version): \(result.standardError)")
-    }
-  }
-
-  /// A line of spaces or tabs alone is blank as well, so a space-only line before the notes and a tab-only line after them are
-  /// trimmed as empty ones are.
-  func testWhitespaceOnlyLinesAroundTheNotesAreTrimmed() throws {
-    let (result, _) = try notes(["1.2.2"], changelog: "# Changelog\n\n## [1.2.2]\n \n- First.\n\t\n## [1.2.1]\n\n- Older.\n")
-    XCTAssertEqual(result.status, 0, result.standardError)
-    XCTAssertEqual(result.standardOutput, "- First.\n")
-  }
-
-  /// A section of nothing but spaces and tabs has no notes either.
-  func testASectionOfWhitespaceOnlyLinesIsRefused() throws {
-    let (result, file) = try notes(["1.2.2"], changelog: "# Changelog\n\n## [1.2.2]\n \n\t\n## [1.2.1]\n\n- Older.\n")
-    XCTAssertEqual(result.status, 1)
-    XCTAssertEqual(result.standardOutput, "")
-    XCTAssertTrue(result.standardError.contains(file.path), result.standardError)
-  }
-
-  /// Given VERSION alone, the script reads the CHANGELOG.md beside its `scripts/` directory, as release.yml runs it: here a copy of
-  /// the script beside a changelog of the test's own, never the repository's.
-  func testWithoutAChangelogArgumentTheOneBesideScriptsIsRead() throws {
-    let directory = try makeScriptDirectory("release-notes")
-    let scripts = directory.appendingPathComponent("scripts")
-    try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
-    let script = scripts.appendingPathComponent("release-notes.sh")
-    try FileManager.default.copyItem(at: ScriptFixture.script("release-notes.sh"), to: script)
-    try Data(changelog.utf8).write(to: directory.appendingPathComponent("CHANGELOG.md"))
-    let result = try ScriptFixture.run(script, arguments: ["1.2.2"], outputIn: directory)
-    XCTAssertEqual(result.status, 0, result.standardError)
-    XCTAssertEqual(result.standardOutput, "- First.\n\n- Second.\n")
-  }
-
-  func testAMissingChangelogIsRefused() throws {
-    let directory = try makeScriptDirectory("release-notes")
-    let missing = directory.appendingPathComponent("CHANGELOG.md")
-    let result = try ScriptFixture.run(ScriptFixture.script("release-notes.sh"), arguments: ["1.2.2", missing.path], outputIn: directory)
-    XCTAssertEqual(result.status, 1)
-    XCTAssertTrue(result.standardError.contains(missing.path), result.standardError)
-  }
-
-  func testWrongArgumentsReportUsage() throws {
-    let directory = try makeScriptDirectory("release-notes")
-    for arguments in [[], ["1.2.2", "CHANGELOG.md", "extra"]] {
-      let result = try ScriptFixture.run(ScriptFixture.script("release-notes.sh"), arguments: arguments, outputIn: directory)
-      XCTAssertEqual(result.status, 2, "\(arguments)")
-      XCTAssertTrue(result.standardError.contains("usage:"), "\(arguments): \(result.standardError)")
     }
   }
 }

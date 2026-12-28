@@ -4,11 +4,16 @@ on:
   push:
     branches: [ main ]
 
+# One release at a time, because two runs that overlap could work out the same version.
+concurrency:
+  group: release
+
 jobs:
   release:
     runs-on: macos-latest
     permissions:
       contents: write
+      pull-requests: read
     steps:
     - name: Checkout tokenration
       uses: actions/checkout@v7
@@ -17,48 +22,28 @@ jobs:
         fetch-tags: true
         token: ${{ secrets.GITHUB_TOKEN }}
 
+    # From the semver labels of the pull requests merged since the last version tag. When none of them ships anything,
+    # skip is true. Every later step reads it in its if, so a step added here needs one too.
+    # This step stays in this job rather than in one of its own on Ubuntu, because re-running only the failed release
+    # job would then reuse the version worked out earlier, which a later merge may have released since.
+    - name: Work out the next version
+      id: version
+      uses: MilosRandelovic/ci-actions/actions/git-version-auto@main
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+
     - name: Checkout Homebrew tap
+      if: steps.version.outputs.skip == 'false'
       uses: actions/checkout@v7
       with:
         repository: MilosRandelovic/homebrew-tokenration
         path: homebrew-tokenration
         token: ${{ secrets.HOMEBREW_TOKENRATION_PAT }}
 
-    - name: Extract version
-      id: version
-      run: |
-        VERSION=$(sed -n 's/^SHORT_VERSION="\(.*\)"$/\1/p' scripts/common.sh)
-        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-        echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-        echo "Detected version: $VERSION"
-
-    - name: Configure git
-      run: |
-        git config user.name "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-    - name: Validate version
-      run: |
-        if git show-ref --verify --quiet "refs/tags/${{ steps.version.outputs.tag }}"; then
-          echo "::error::Tag ${{ steps.version.outputs.tag }} already exists. Bump SHORT_VERSION in scripts/common.sh to publish a new version."
-          exit 1
-        fi
-        echo "Tag ${{ steps.version.outputs.tag }} is available."
-
-    # CHANGELOG.md is the one source of release notes, so a version with no section there stops the release here, before
-    # anything is built or tagged.
-    - name: Read release notes from the changelog
-      id: release_notes
-      env:
-        VERSION: ${{ steps.version.outputs.version }}
-      run: |
-        NOTES_FILE="$RUNNER_TEMP/release-notes.md"
-        scripts/release-notes.sh "$VERSION" > "$NOTES_FILE"
-        echo "notes_file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
-
     # A release is always signed and notarized, so missing Apple secrets stop it here, before anything is built
     # or tagged.
     - name: Require signing and notarization secrets
+      if: steps.version.outputs.skip == 'false'
       env:
         MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
         MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -74,45 +59,36 @@ jobs:
         done
 
     - name: Import Developer ID certificate
+      if: steps.version.outputs.skip == 'false'
       uses: apple-actions/import-codesign-certs@v7
       with:
         p12-file-base64: ${{ secrets.MACOS_CERT_P12 }}
         p12-password: ${{ secrets.MACOS_CERT_PASSWORD }}
 
     - name: Build release archive and update cask
+      if: steps.version.outputs.skip == 'false'
       run: make release
       env:
+        SHORT_VERSION: ${{ steps.version.outputs.version }}
         NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
         NOTARY_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         NOTARY_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         TAP_CASK: homebrew-tokenration/Casks/tokenration.rb
 
-    - name: Create and push tag
-      run: |
-        git tag "${{ steps.version.outputs.tag }}"
-        git push origin "${{ steps.version.outputs.tag }}"
+    - name: Create the tag and the GitHub release
+      if: steps.version.outputs.skip == 'false'
+      uses: MilosRandelovic/ci-actions/actions/release-github@main
+      with:
+        tag: ${{ steps.version.outputs.tag }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        changelog: CHANGELOG.md
+        assets: TokenRation.zip
 
-    - name: Create GitHub Release
-      run: gh release create "$RELEASE_TAG" TokenRation.zip --title "$RELEASE_TAG" --notes-file "$RELEASE_NOTES_FILE"
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        RELEASE_NOTES_FILE: ${{ steps.release_notes.outputs.notes_file }}
-
-    - name: Create Pull Request for cask update
-      uses: peter-evans/create-pull-request@v8
+    - name: Open the cask update pull request
+      if: steps.version.outputs.skip == 'false'
+      uses: MilosRandelovic/ci-actions/actions/homebrew-tap-pr@main
       with:
         token: ${{ secrets.HOMEBREW_TOKENRATION_PAT }}
+        tag: ${{ steps.version.outputs.tag }}
+        kind: cask
         path: homebrew-tokenration
-        commit-message: "Update Homebrew cask for release ${{ steps.version.outputs.tag }}"
-        title: "Update Homebrew cask for release ${{ steps.version.outputs.tag }}"
-        body: |
-          Automated update of the Homebrew cask for release ${{ steps.version.outputs.tag }}.
-
-          Changes:
-          - Updated version to ${{ steps.version.outputs.version }}
-          - Updated SHA256 hash
-
-          This PR was automatically created by the release workflow.
-        branch: release/update_cask_${{ steps.version.outputs.tag }}
-        delete-branch: true

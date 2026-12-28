@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Build, sign and notarize TokenRation.app, then rewrite the Homebrew cask's version and
-# checksum. Run by CI on a version bump; also runnable locally, where it prints the cask as the
+# checksum. Run by release.yml for each release; also runnable locally, where it prints the cask as the
 # release would write it and leaves the sibling tap checkout as it was.
 #
 # The app is signed with a "Developer ID Application" certificate and the hardened runtime, notarized
@@ -9,6 +9,7 @@
 # quarantined by Gatekeeper on first launch.
 #
 # Environment:
+#   SHORT_VERSION   the version to build (default: the latest version tag, or 0.0.0 when there is none)
 #   SIGN_IDENTITY   signing identity to use instead of the first Developer ID found
 #   NOTARY_PROFILE  stored notarytool credential profile (default: TokenRation-notary)
 #   NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD
@@ -88,7 +89,7 @@ update_tap_cask "$SHORT_VERSION" "$SHA"
 
 cat <<NEXT
 
-Publishing is release.yml's, on the push to main that raises SHORT_VERSION: it tags v$SHORT_VERSION, creates the
-GitHub release with $ZIP and opens the tap's pull request, which carries its run's edit to the cask. A local run only
-builds and prints the cask, and leaves the sibling tap checkout as it was.
+Publishing is release.yml's, on a push to main that brings a pull request to release: it tags the version its semver
+labels give, creates the GitHub release with $ZIP and opens the tap's pull request, which carries its run's edit
+to the cask. A local run only builds and prints the cask, and leaves the sibling tap checkout as it was.
 NEXT
