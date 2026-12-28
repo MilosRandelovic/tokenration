@@ -146,14 +146,14 @@ final class TapCaskUpdateTests: XCTestCase {
       try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
       try Data(tapCask.utf8).write(to: file)
     }
-    var environment = ["-u", "GITHUB_ACTIONS", "-u", "TAP_CASK"]
+    var environment = ["-u", "GITHUB_ACTIONS", "-u", "TAP_CASK", "SHORT_VERSION=1.2.2"]
     if actions { environment.append("GITHUB_ACTIONS=true") }
     if tapCaskSet { environment.append("TAP_CASK=\(cask)") }
     let result = try ScriptFixture.run(
       URL(fileURLWithPath: "/usr/bin/env"),
       arguments: environment + [
-        "/bin/bash", "-c", #"set -euo pipefail; cd "$1" || exit 9; shift; source scripts/common.sh; update_tap_cask "$@""#, "bash",
-        checkout.path, "1.2.2", sha,
+        "/bin/bash", "-c", #"set -euo pipefail; cd "$1" || exit 9; shift; source scripts/common.sh; update_tap_cask "$SHORT_VERSION" "$1""#,
+        "bash", checkout.path, sha,
       ], outputIn: directory, named: "update_tap_cask")
     return (result, cask, try? String(contentsOf: calls, encoding: .utf8))
   }
