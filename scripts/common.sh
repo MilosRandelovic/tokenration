@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 
 # Shared bundle assembly, sourced by build-app.sh and release.sh.
-# SHORT_VERSION is the release version: bumping it and pushing to main publishes a release.
 APP_NAME="TokenRation"
 MCP_NAME="tokenration-mcp"
 BUNDLE_ID="com.milosrandelovic.tokenration"
-SHORT_VERSION="1.3.0"
 BUILD_VERSION="1"
 MIN_MACOS="14.0"
 ICON_NAME="AppIcon"
+
+# The version a build carries. release.yml passes the one it worked out from the pull requests' semver labels; any other
+# build takes the latest version tag its checkout has, or 0.0.0 when it has none.
+SHORT_VERSION="${SHORT_VERSION:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)}"
+SHORT_VERSION="${SHORT_VERSION#v}"
+SHORT_VERSION="${SHORT_VERSION:-0.0.0}"
 
 # Build the release binary and lay out <APP_NAME>.app (unsigned).
 # Sets $APP to the bundle path for the caller.

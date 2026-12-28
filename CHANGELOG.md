@@ -1,5 +1,7 @@
 # Changelog
 
+Grouped by the day each pull request was opened, in New Zealand time, newest first; 1.3.0 and earlier are grouped by version. Each release on GitHub lists the entries it shipped.
+
 ## [1.3.0]
 
 - Claude usage no longer stops when Claude Code's eight-hour login runs out: TokenRation now asks Claude Code itself, which renews the login when it needs to. If you only use the Claude app, the copy of Claude Code it keeps for its Code tab is enough, once you have used that tab. The app's own sign-in is a separate one, so you sign in once more.
