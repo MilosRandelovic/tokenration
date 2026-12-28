@@ -17,6 +17,9 @@ jobs:
     - name: Check formatting
       run: make lint
 
+    - name: Set up shellcheck
+      uses: MilosRandelovic/ci-actions/actions/setup-shellcheck@main
+
     - name: Check shell scripts
       run: make shellcheck
 
