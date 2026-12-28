@@ -1,6 +1,6 @@
 # Changelog
 
-Grouped by the day each pull request was opened, in New Zealand time, newest first; 1.3.0 and earlier are grouped by version. Each release on GitHub lists the entries it shipped.
+Grouped by the day each pull request was opened, in New Zealand time, newest first; 1.3.0 and earlier are grouped by version. Each later release on GitHub lists the entries it shipped.
 
 ## [1.3.0]
 

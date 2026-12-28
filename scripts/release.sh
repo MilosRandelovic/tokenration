@@ -90,6 +90,6 @@ update_tap_cask "$SHORT_VERSION" "$SHA"
 cat <<NEXT
 
 Publishing is release.yml's, on a push to main that brings a pull request to release: it tags the version its semver
-labels give, creates the GitHub release with $ZIP and opens the tap's pull request, which carries its run's edit to the cask. A local run only
-builds and prints the cask, and leaves the sibling tap checkout as it was.
+labels give, creates the GitHub release with $ZIP and opens the tap's pull request, which carries its run's edit
+to the cask. A local run only builds and prints the cask, and leaves the sibling tap checkout as it was.
 NEXT
