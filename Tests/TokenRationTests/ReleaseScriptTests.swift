@@ -120,7 +120,9 @@ final class CaskUpdateTests: XCTestCase {
 }
 
 /// `update_tap_cask` in `scripts/common.sh`, run from a copy of common.sh beside a stub `update-cask.sh` that records its
-/// arguments. CI runs the suite with GITHUB_ACTIONS=true, so every case sets or removes GITHUB_ACTIONS and TAP_CASK itself.
+/// arguments. CI runs the suite with GITHUB_ACTIONS=true, so every case sets or removes GITHUB_ACTIONS and TAP_CASK itself, and
+/// sets SHORT_VERSION. `SHORT_VERSION` comes from the environment, as release.yml passes it, so a common.sh that ignored it
+/// fails here.
 final class TapCaskUpdateTests: XCTestCase {
   private let sha = String(repeating: "a", count: 64)
 
